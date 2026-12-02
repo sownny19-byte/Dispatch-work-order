@@ -127,7 +127,7 @@
           <div class="flex items-center space-x-2 w-full md:w-auto mt-2 md:mt-0">
             <div class="relative flex-1 md:w-48">
               <i class="fas fa-search absolute left-3 top-2.5 text-slate-400"></i>
-              <input type="text" id="search-wo" onkeyup="window.renderWoTable()" placeholder="快速搜尋..." class="pl-9 border border-slate-300 rounded-lg px-3 py-2 w-full focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm">
+              <input type="text" id="search-wo" onkeyup="window.woCurrentPage=1; window.renderWoTable()" placeholder="快速搜尋..." class="pl-9 border border-slate-300 rounded-lg px-3 py-2 w-full focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm">
             </div>
             <button onclick="document.getElementById('adv-search-modal').classList.remove('hidden')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-300 px-3 py-2 rounded-lg shadow-sm transition-colors text-sm whitespace-nowrap" title="進階詳細搜尋"><i class="fas fa-filter text-indigo-500"></i></button>
             <button id="btn-batch-delete-wo" onclick="window.batchDeleteSelectedWo()" class="bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-lg shadow-md whitespace-nowrap transition-colors text-sm hidden font-bold" title="批次刪除勾選的派工單"><i class="fas fa-trash-can mr-1"></i>批次刪除 (<span id="selected-wo-count">0</span>)</button>
@@ -158,6 +158,27 @@
               <tr><td colspan="12" class="p-8 text-center text-slate-500"><i class="fas fa-inbox text-4xl mb-3 text-slate-300 block"></i>請先登入以檢視資料</td></tr>
             </tbody>
           </table>
+        </div>
+        <div id="wo-pagination-bar" class="bg-white rounded-xl shadow-sm border border-slate-200 px-4 py-2.5 mt-3 flex flex-wrap justify-between items-center gap-3 text-sm flex-shrink-0">
+          <div class="flex items-center space-x-2 text-slate-600">
+            <span>每頁顯示</span>
+            <select id="wo-page-size" onchange="window.changeWoPageSize(this.value)" class="border border-slate-300 rounded-lg px-2 py-1 text-sm font-bold text-indigo-700 bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+            </select>
+            <span>筆</span>
+            <span class="text-slate-300 mx-1">|</span>
+            <span id="wo-page-info" class="font-medium text-slate-600">共 0 筆</span>
+          </div>
+          <div class="flex items-center space-x-1.5">
+            <button type="button" id="wo-page-first" onclick="window.goToWoPage(1)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold" title="第一頁"><i class="fas fa-angles-left"></i></button>
+            <button type="button" id="wo-page-prev" onclick="window.goToWoPage(window.woCurrentPage - 1)" class="px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold"><i class="fas fa-chevron-left mr-1"></i>上一頁</button>
+            <span id="wo-page-indicator" class="px-3 py-1 font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg text-xs">第 1 / 1 頁</span>
+            <button type="button" id="wo-page-next" onclick="window.goToWoPage(window.woCurrentPage + 1)" class="px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold">下一頁<i class="fas fa-chevron-right ml-1"></i></button>
+            <button type="button" id="wo-page-last" onclick="window.goToWoPage(window.woTotalPages)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold" title="最末頁"><i class="fas fa-angles-right"></i></button>
+          </div>
         </div>
       </section>
 
@@ -636,7 +657,7 @@
   <!-- 獨立功能模組（指定 UTF-8 編碼，上傳至 GitHub Pages 後，本機與 Gemini Canvas 皆可直接預覽） -->
   <script charset="UTF-8" src="https://sownny19-byte.github.io/Dispatch-work-order/stats-settings.js?v=1"></script>
   <script charset="UTF-8" src="https://sownny19-byte.github.io/Dispatch-work-order/smart-import.js?v=1"></script>
-  <script charset="UTF-8" src="https://sownny19-byte.github.io/Dispatch-work-order/eval-map.js?v=1"></script>
+  <script charset="UTF-8" src="https://sownny19-byte.github.io/Dispatch-work-order/eval-map.js?v=2"></script>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
@@ -771,7 +792,7 @@
       return input.split('').map((c, i) => c.charCodeAt(0) ^ (i * 7 + 13)).join('-') === '61-45-46-16-24-9';
     };
 
-    window.currentUser = null; window.workOrders = []; window.announcements = []; window.users = []; window.sysYears = []; window.sysZones = []; window.evalItems = []; window.evalCategories = []; window.currentTab = '全部'; window.currentSort = { col: null, dir: null }; window.selectedWoIds = new Set();
+    window.currentUser = null; window.workOrders = []; window.announcements = []; window.users = []; window.sysYears = []; window.sysZones = []; window.evalItems = []; window.evalCategories = []; window.currentTab = '全部'; window.currentSort = { col: null, dir: null }; window.selectedWoIds = new Set(); window.woCurrentPage = 1; window.woPageSize = parseInt(localStorage.getItem('tyDispatchPageSize') || '50', 10) || 50; window.woTotalPages = 1; window.currentPageWoList = [];
     const deptMap = { '交工科': '工', '停管科': '停', '公運科': '公', '交安科': '安', '運規科': '規' };
     const defaultDistricts = ['桃園區','龜山區','八德區','蘆竹區','大園區','中壢區','平鎮區','楊梅區','龍潭區','大溪區','復興區','觀音區','新屋區'];
     const distMap = { '桃園區':'桃','蘆竹區':'竹','龜山區':'龜','八德區':'德','中壢區':'中','大園區':'園','大溪區':'溪','復興區':'復','新屋區':'新','龍潭區':'龍','平鎮區':'平','楊梅區':'楊','觀音區':'觀' };
@@ -940,12 +961,12 @@
         year: document.getElementById('adv-search-year').value, zone: document.getElementById('adv-search-zone').value, dept: document.getElementById('adv-search-dept').value, district: document.getElementById('adv-search-district').value, vendor: document.getElementById('adv-search-vendor').value, status: document.getElementById('adv-search-status').value, source: document.getElementById('adv-search-source').value, batch: document.getElementById('adv-search-batch').value.trim(), ds: document.getElementById('adv-search-date-start').value, de: document.getElementById('adv-search-date-end').value,
         attrs: Array.from(document.querySelectorAll('.adv-attr-cb:checked')).map(cb=>cb.value)
       };
-      document.getElementById('adv-search-modal').classList.add('hidden'); window.renderWoTable();
+      document.getElementById('adv-search-modal').classList.add('hidden'); window.woCurrentPage=1; window.renderWoTable();
     };
     window.clearAdvSearch = () => {
       ['year','zone','dept','district','vendor','status','source','date-start','date-end','batch'].forEach(id => document.getElementById(`adv-search-${id}`).value='');
       document.querySelectorAll('.adv-attr-cb').forEach(cb => cb.checked = false);
-      window.currentAdvFilter = {}; window.updateAdvSearchDistricts(); window.renderWoTable();
+      window.currentAdvFilter = {}; window.woCurrentPage=1; window.updateAdvSearchDistricts(); window.renderWoTable();
     };
 
     window.getNextSeqNo = (offset = 0) => {
@@ -1028,7 +1049,7 @@
 
     window.toggleSourceDetails = () => { const s=document.getElementById('wo-source-type').value, c=document.getElementById('wo-source-detail-container'); if(['立法委員、議員及其他民代','里長','其他'].includes(s)) c.classList.remove('hidden'); else {c.classList.add('hidden'); document.getElementById('wo-source-detail').value='';} };
     window.calcExpectedDate = () => { const rd=document.getElementById('wo-recv-date').value; if(rd){let d=new Date(rd); d.setDate(d.getDate()+45); document.getElementById('wo-expected-date').value=d.toISOString().split('T')[0];} };
-    window.switchTab = (tab) => { window.currentTab = tab; document.querySelectorAll('.tab-btn').forEach(btn => { const isMatch = (btn.dataset.tab === tab) || (!btn.dataset.tab && btn.innerText.includes(tab)); btn.className = isMatch ? "tab-btn px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold whitespace-nowrap shadow-sm transition-all" : "tab-btn px-4 py-2 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 whitespace-nowrap transition-all"; }); window.renderWoTable(); };
+    window.switchTab = (tab) => { window.currentTab = tab; window.woCurrentPage = 1; document.querySelectorAll('.tab-btn').forEach(btn => { const isMatch = (btn.dataset.tab === tab) || (!btn.dataset.tab && btn.innerText.includes(tab)); btn.className = isMatch ? "tab-btn px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold whitespace-nowrap shadow-sm transition-all" : "tab-btn px-4 py-2 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 whitespace-nowrap transition-all"; }); window.renderWoTable(); };
     window.toggleSchoolInput = () => { const cb = document.querySelector('.wo-attr[value="學校周邊500m內"]'); const c = document.getElementById('wo-school-container'); if(cb && cb.checked) c.classList.remove('hidden'); else { c.classList.add('hidden'); document.getElementById('wo-school-name').value = ''; } };
     window.toggleStatusNote = () => {
       const st = document.getElementById('wo-status')?.value;
@@ -1125,8 +1146,8 @@
       btn.classList.toggle('hidden', count === 0);
 
       const selectAllEl = document.getElementById('wo-select-all');
-      if (selectAllEl && window.currentExportData) {
-        const visibleIds = window.currentExportData.map(w => w.docId);
+      if (selectAllEl && window.currentPageWoList) {
+        const visibleIds = window.currentPageWoList.map(w => w.docId);
         selectAllEl.checked = visibleIds.length > 0 && visibleIds.every(id => window.selectedWoIds.has(id));
       }
     };
@@ -1138,13 +1159,31 @@
     };
 
     window.toggleSelectAllWo = (checked) => {
-      const visibleList = window.currentExportData || [];
+      const visibleList = window.currentPageWoList || [];
       visibleList.forEach(w => {
         if (checked) window.selectedWoIds.add(w.docId);
         else window.selectedWoIds.delete(w.docId);
       });
       document.querySelectorAll('.wo-row-cb').forEach(cb => { cb.checked = checked; });
       window.updateBatchDeleteBtnState();
+    };
+
+    window.goToWoPage = (page) => {
+      const p = Math.max(1, Math.min(window.woTotalPages || 1, parseInt(page, 10) || 1));
+      window.woCurrentPage = p;
+      window.renderWoTable();
+      const box = document.getElementById('wo-table-container');
+      if (box) box.scrollTop = 0;
+    };
+
+    window.changeWoPageSize = (size) => {
+      const n = parseInt(size, 10) || 50;
+      window.woPageSize = n;
+      window.woCurrentPage = 1;
+      try { localStorage.setItem('tyDispatchPageSize', String(n)); } catch (e) {}
+      window.renderWoTable();
+      const box = document.getElementById('wo-table-container');
+      if (box) box.scrollTop = 0;
     };
 
     window.batchDeleteSelectedWo = () => {
@@ -1242,12 +1281,32 @@
         return (a.id||'').localeCompare(b.id||'', undefined, { numeric: true });
       });
 
-      window.currentExportData = filtered; 
+      window.currentExportData = filtered;
+      const totalItems = filtered.length;
+      const pageSizeEl = document.getElementById('wo-page-size');
+      if (pageSizeEl && String(pageSizeEl.value) !== String(window.woPageSize)) {
+        pageSizeEl.value = String(window.woPageSize);
+      }
+      window.woTotalPages = Math.max(1, Math.ceil(totalItems / window.woPageSize));
+      if (window.woCurrentPage > window.woTotalPages) window.woCurrentPage = window.woTotalPages;
+      if (window.woCurrentPage < 1) window.woCurrentPage = 1;
+      const startIdx = (window.woCurrentPage - 1) * window.woPageSize;
+      const endIdx = Math.min(startIdx + window.woPageSize, totalItems);
+      const pageItems = filtered.slice(startIdx, endIdx);
+      window.currentPageWoList = pageItems;
+
+      const infoEl = document.getElementById('wo-page-info');
+      const indEl = document.getElementById('wo-page-indicator');
+      if (infoEl) infoEl.innerText = totalItems === 0 ? '共 0 筆' : `顯示第 ${startIdx + 1} - ${endIdx} 筆，共 ${totalItems} 筆`;
+      if (indEl) indEl.innerText = `第 ${window.woCurrentPage} / ${window.woTotalPages} 頁`;
+      ['wo-page-first', 'wo-page-prev'].forEach(btnId => { const b = document.getElementById(btnId); if (b) b.disabled = window.woCurrentPage <= 1; });
+      ['wo-page-next', 'wo-page-last'].forEach(btnId => { const b = document.getElementById(btnId); if (b) b.disabled = window.woCurrentPage >= window.woTotalPages; });
+
       tbody.innerHTML = '';
       window.updateBatchDeleteBtnState();
-      if(filtered.length===0) return tbody.innerHTML = `<tr><td colspan="12" class="p-8 text-center text-slate-500"><i class="fas fa-folder-open text-3xl mb-2 text-slate-300 block"></i>無符合資料</td></tr>`;
+      if(totalItems===0) return tbody.innerHTML = `<tr><td colspan="12" class="p-8 text-center text-slate-500"><i class="fas fa-folder-open text-3xl mb-2 text-slate-300 block"></i>無符合資料</td></tr>`;
 
-      filtered.forEach(wo => {
+      pageItems.forEach(wo => {
         const diff = wo.expectedDate ? Math.ceil((new Date(wo.expectedDate) - today)/86400000) : 999;
         let rClass = "hover:bg-slate-50 transition-colors";
         if(!['已完工', '取消派工', '其他'].includes(wo.status) && wo.expectedDate) { if(diff<0) rClass="bg-rose-50 hover:bg-rose-100"; else if(diff<=10) rClass="bg-amber-50 hover:bg-amber-100"; }
