@@ -93,6 +93,105 @@ window.initEvalMap = function(ctx) {
       let V = { x: 121.22, y: 24.95, z: 2400 };
       let dirty = 1, inited = false, fitted = false, sel = null, drawCtx = null, pts = [], cw = 0, ch = 0;
       let hoverLL = null;
+      let searchPin = null; // { lat, lng, label }
+      const TILE_CACHE = new Map();
+      const TILE_SOURCES = {
+        none: { name: '純向量底圖（免連網圖磚）', url: null, alpha: 1 },
+        cartoLight: { name: '街道底圖・淺色精簡', url: 'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', alpha: 0.92 },
+        osmStandard: { name: '街道底圖・OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', alpha: 0.9 },
+        cartoVoyager: { name: '街道底圖・導覽色彩', url: 'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', alpha: 0.92 },
+        cartoDark: { name: '街道底圖・深色夜間', url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', alpha: 0.92 }
+      };
+      let tileMode = localStorage.getItem('tyDispatchTileMode') || 'cartoLight';
+      if (!TILE_SOURCES[tileMode]) tileMode = 'cartoLight';
+
+      // 桃園市境內參考邊界（WGS84 [lat, lng]）用於在地圖上清楚框出桃園市範圍
+            // 桃園市 13 個行政區參考界線（WGS84 [lat, lng]）與中心標籤座標
+      const TAOYUAN_DISTRICTS = [
+        {
+          name: '大園區',
+          label: [25.064, 121.202],
+          ring: [[25.105, 121.205], [25.082, 121.145], [25.055, 121.155], [25.035, 121.205], [25.055, 121.255], [25.095, 121.242], [25.105, 121.205]]
+        },
+        {
+          name: '蘆竹區',
+          label: [25.062, 121.292],
+          ring: [[25.128, 121.268], [25.112, 121.295], [25.098, 121.318], [25.082, 121.335], [25.052, 121.318], [25.042, 121.275], [25.068, 121.252], [25.095, 121.242], [25.128, 121.268]]
+        },
+        {
+          name: '龜山區',
+          label: [25.018, 121.368],
+          ring: [[25.082, 121.335], [25.076, 121.352], [25.064, 121.368], [25.052, 121.385], [25.041, 121.398], [25.032, 121.412], [25.022, 121.416], [25.008, 121.402], [24.996, 121.385], [24.986, 121.368], [24.985, 121.338], [25.018, 121.325], [25.052, 121.318], [25.082, 121.335]]
+        },
+        {
+          name: '桃園區',
+          label: [24.998, 121.305],
+          ring: [[25.042, 121.275], [25.052, 121.318], [25.018, 121.325], [24.985, 121.338], [24.972, 121.305], [24.985, 121.272], [25.015, 121.265], [25.042, 121.275]]
+        },
+        {
+          name: '八德區',
+          label: [24.945, 121.295],
+          ring: [[24.985, 121.338], [24.978, 121.355], [24.962, 121.342], [24.948, 121.335], [24.922, 121.318], [24.925, 121.278], [24.955, 121.268], [24.985, 121.272], [24.972, 121.305], [24.985, 121.338]]
+        },
+        {
+          name: '中壢區',
+          label: [24.955, 121.218],
+          ring: [[25.035, 121.205], [25.055, 121.255], [25.068, 121.252], [25.042, 121.275], [25.015, 121.265], [24.985, 121.272], [24.955, 121.268], [24.932, 121.235], [24.938, 121.185], [24.975, 121.178], [25.008, 121.192], [25.035, 121.205]]
+        },
+        {
+          name: '觀音區',
+          label: [25.015, 121.105],
+          ring: [[25.082, 121.145], [25.055, 121.095], [25.025, 121.055], [24.995, 121.078], [24.992, 121.135], [25.008, 121.192], [25.035, 121.205], [25.055, 121.155], [25.082, 121.145]]
+        },
+        {
+          name: '新屋區',
+          label: [24.965, 121.055],
+          ring: [[25.025, 121.055], [24.985, 121.015], [24.945, 120.985], [24.935, 121.008], [24.925, 121.032], [24.935, 121.095], [24.975, 121.115], [24.992, 121.135], [24.995, 121.078], [25.025, 121.055]]
+        },
+        {
+          name: '平鎮區',
+          label: [24.918, 121.215],
+          ring: [[24.938, 121.185], [24.932, 121.235], [24.925, 121.278], [24.895, 121.258], [24.888, 121.202], [24.908, 121.182], [24.938, 121.185]]
+        },
+        {
+          name: '楊梅區',
+          label: [24.898, 121.135],
+          ring: [[24.992, 121.135], [24.975, 121.115], [24.935, 121.095], [24.925, 121.032], [24.902, 121.078], [24.882, 121.125], [24.865, 121.145], [24.875, 121.185], [24.908, 121.182], [24.888, 121.202], [24.938, 121.185], [24.975, 121.178], [25.008, 121.192], [24.992, 121.135]]
+        },
+        {
+          name: '龍潭區',
+          label: [24.855, 121.215],
+          ring: [[24.888, 121.202], [24.895, 121.258], [24.865, 121.272], [24.828, 121.252], [24.822, 121.228], [24.835, 121.182], [24.875, 121.185], [24.888, 121.202]]
+        },
+        {
+          name: '大溪區',
+          label: [24.868, 121.312],
+          ring: [[24.948, 121.335], [24.922, 121.318], [24.895, 121.258], [24.865, 121.272], [24.828, 121.252], [24.812, 121.282], [24.825, 121.345], [24.882, 121.358], [24.925, 121.338], [24.948, 121.335]]
+        },
+        {
+          name: '復興區',
+          label: [24.755, 121.385],
+          ring: [[24.882, 121.358], [24.865, 121.375], [24.845, 121.395], [24.825, 121.418], [24.805, 121.445], [24.785, 121.475], [24.762, 121.495], [24.735, 121.505], [24.705, 121.495], [24.675, 121.475], [24.652, 121.445], [24.642, 121.405], [24.655, 121.365], [24.678, 121.335], [24.705, 121.315], [24.735, 121.298], [24.765, 121.282], [24.792, 121.265], [24.812, 121.282], [24.825, 121.345], [24.882, 121.358]]
+        }
+      ];
+      let showDistrictBorders = localStorage.getItem('tyDispatchShowDistBorders') !== '0';
+
+      const TAOYUAN_BOUNDARY = [
+        [24.945, 120.985], [24.985, 121.015], [25.025, 121.055], [25.055, 121.095],
+        [25.082, 121.145], [25.105, 121.205], [25.128, 121.268], [25.112, 121.295],
+        [25.098, 121.318], [25.088, 121.335], [25.076, 121.352], [25.064, 121.368],
+        [25.052, 121.385], [25.041, 121.398], [25.032, 121.412], [25.022, 121.416],
+        [25.008, 121.402], [24.996, 121.385], [24.986, 121.368], [24.978, 121.355],
+        [24.962, 121.342], [24.948, 121.335], [24.925, 121.338], [24.902, 121.345],
+        [24.882, 121.358], [24.865, 121.375], [24.845, 121.395], [24.825, 121.418],
+        [24.805, 121.445], [24.785, 121.475], [24.762, 121.495], [24.735, 121.505],
+        [24.705, 121.495], [24.675, 121.475], [24.652, 121.445], [24.642, 121.405],
+        [24.655, 121.365], [24.678, 121.335], [24.705, 121.315], [24.735, 121.298],
+        [24.765, 121.282], [24.792, 121.265], [24.812, 121.248], [24.822, 121.228],
+        [24.828, 121.205], [24.835, 121.182], [24.848, 121.162], [24.865, 121.145],
+        [24.882, 121.125], [24.892, 121.102], [24.902, 121.078], [24.915, 121.055],
+        [24.925, 121.032], [24.935, 121.008], [24.945, 120.985]
+      ];
       const MAP_THEMES = {
         minimalWhite: {
           name: '純白極簡風',
@@ -166,6 +265,196 @@ window.initEvalMap = function(ctx) {
       const K = Math.cos(24.95 * Math.PI / 180);
       const items = () => W.evalItems || [];
       const isLayerOn = id => on[id] !== false;
+
+            // Web Mercator 瓦片換算與非同步載入（支援線上街道圖磚底圖）
+      function latLngToTileXY(lat, lng, z) {
+        const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+        const rad = clampedLat * Math.PI / 180;
+        const n = Math.pow(2, z);
+        const x = (lng + 180) / 360 * n;
+        const y = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * n;
+        return { x, y };
+      }
+      function tileXYToLatLng(x, y, z) {
+        const n = Math.pow(2, z);
+        const lng = x / n * 360 - 180;
+        const latRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n)));
+        const lat = latRad * 180 / Math.PI;
+        return { lat, lng };
+      }
+      function getZoomLevelFromScale() {
+        // 約略對應 256px 瓦片比例尺（K * V.z 約為每度經度像素數）
+        const degPx = Math.max(100, K * V.z);
+        const zRaw = Math.log2(degPx * 256 / 360);
+        return Math.max(8, Math.min(18, Math.round(zRaw)));
+      }
+      function getTileImage(modeKey, z, x, y) {
+        const srcCfg = TILE_SOURCES[modeKey];
+        if (!srcCfg || !srcCfg.url) return null;
+        const key = `${modeKey}|${z}|${x}|${y}`;
+        if (TILE_CACHE.has(key)) {
+          const entry = TILE_CACHE.get(key);
+          return entry.loaded ? entry.img : null;
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const entry = { img, loaded: false, failed: false };
+        TILE_CACHE.set(key, entry);
+        img.onload = () => {
+          entry.loaded = true;
+          dirty = 1;
+        };
+        img.onerror = () => {
+          entry.failed = true;
+        };
+        img.src = srcCfg.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+        return null;
+      }
+
+      function drawTileLayer(lo0, la1, lo1, la0) {
+        const cfg = TILE_SOURCES[tileMode];
+        if (!cfg || !cfg.url || !cw || !ch) return;
+        const z = getZoomLevelFromScale();
+        const tl = latLngToTileXY(la1, lo0, z);
+        const br = latLngToTileXY(la0, lo1, z);
+        const maxTile = Math.pow(2, z);
+        const xStart = Math.max(0, Math.floor(tl.x));
+        const xEnd = Math.min(maxTile - 1, Math.floor(br.x));
+        const yStart = Math.max(0, Math.floor(tl.y));
+        const yEnd = Math.min(maxTile - 1, Math.floor(br.y));
+        if ((xEnd - xStart + 1) * (yEnd - yStart + 1) > 120) return;
+
+        cx.save();
+        cx.globalAlpha = cfg.alpha ?? 0.92;
+        for (let tx = xStart; tx <= xEnd; tx++) {
+          for (let ty = yStart; ty <= yEnd; ty++) {
+            const img = getTileImage(tileMode, z, tx, ty);
+            if (!img) continue;
+            const nw = tileXYToLatLng(tx, ty, z);
+            const se = tileXYToLatLng(tx + 1, ty + 1, z);
+            const px0 = X(nw.lng);
+            const py0 = Y(nw.lat);
+            const px1 = X(se.lng);
+            const py1 = Y(se.lat);
+            cx.drawImage(img, px0, py0, px1 - px0, py1 - py0);
+          }
+        }
+        cx.restore();
+      }
+
+      function drawTaoyuanBoundary() {
+        if (TAOYUAN_BOUNDARY.length) {
+          cx.save();
+          cx.beginPath();
+          TAOYUAN_BOUNDARY.forEach(([lat, lng], idx) => {
+            const px = X(lng), py = Y(lat);
+            idx === 0 ? cx.moveTo(px, py) : cx.lineTo(px, py);
+          });
+          cx.closePath();
+          cx.strokeStyle = tileMode === 'none' ? 'rgba(79, 70, 229, 0.5)' : 'rgba(79, 70, 229, 0.72)';
+          cx.lineWidth = 2;
+          cx.setLineDash([6, 4]);
+          cx.stroke();
+          cx.restore();
+        }
+
+        if (showDistrictBorders && Array.isArray(TAOYUAN_DISTRICTS)) {
+          cx.save();
+          const isDark = (tileMode === 'cartoDark' || mapTheme === 'darkWarRoom' || mapTheme === 'blueprint');
+          cx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(99, 102, 241, 0.35)';
+          cx.lineWidth = 1.2;
+          cx.setLineDash([3, 3]);
+          for (const d of TAOYUAN_DISTRICTS) {
+            if (!d.ring || d.ring.length < 2) continue;
+            cx.beginPath();
+            d.ring.forEach(([lat, lng], idx) => {
+              const px = X(lng), py = Y(lat);
+              idx === 0 ? cx.moveTo(px, py) : cx.lineTo(px, py);
+            });
+            cx.stroke();
+          }
+          cx.setLineDash([]);
+          if (V.z >= 900) {
+            cx.font = 'bold 12px sans-serif';
+            cx.textAlign = 'center';
+            cx.textBaseline = 'middle';
+            for (const d of TAOYUAN_DISTRICTS) {
+              if (!d.label) continue;
+              const lx = X(d.label[1]), ly = Y(d.label[0]);
+              if (lx < -60 || lx > cw + 60 || ly < -40 || ly > ch + 40) continue;
+              const w = cx.measureText(d.name).width + 10;
+              cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)';
+              cx.fillRect(lx - w / 2, ly - 9, w, 18);
+              cx.fillStyle = isDark ? '#e2e8f0' : '#312e81';
+              cx.fillText(d.name, lx, ly + 0.5);
+            }
+          }
+          cx.restore();
+        }
+      }
+
+      // 路名／地址搜尋定位（支援 "緯度,經度" 直接定位，或透過 Nominatim 查詢桃園路名/地址）
+      async function searchLocationAndPin(rawQuery) {
+        const q = String(rawQuery || '').trim();
+        if (!q) return W.customAlert('請先輸入路名、路口或地址（例如：領航北路四段122號、春日路、中壢區中正路）', 'error');
+
+        // 1. 若輸入本身為「緯度,經度」（例如 24.9936,121.3010）
+        const coordMatch = q.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+        if (coordMatch) {
+          const lat = parseFloat(coordMatch[1]);
+          const lng = parseFloat(coordMatch[2]);
+          if (isFinite(lat) && isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+            V.y = lat;
+            V.x = lng;
+            V.z = Math.max(V.z, 55000);
+            searchPin = { lat, lng, label: `${lat.toFixed(6)}, ${lng.toFixed(6)}` };
+            if (drawCtx && canEdit()) {
+              pts = drawCtx.geomType === 'point' ? [[lat, lng]] : [...pts, [lat, lng]];
+              renderBar();
+            }
+            dirty = 1;
+            return;
+          }
+        }
+
+        // 2. 先比對已匯入道路線段名稱（若有符合且範圍較集中，可先做快速提示或直接走地址查詢）
+        const queryWithCity = /桃園|市|區|路|街|段|巷|弄|號/.test(q) ? (q.includes('桃園') ? q : `桃園市 ${q}`) : `桃園市 ${q}`;
+        const statusEl = $('em-search-status');
+        if (statusEl) statusEl.textContent = '搜尋中⋯';
+
+        try {
+          const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=tw&accept-language=zh-TW&q=${encodeURIComponent(queryWithCity)}`;
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('查詢服務暫時無法連線');
+          const list = await res.json();
+          if (!Array.isArray(list) || list.length === 0) {
+            if (statusEl) statusEl.textContent = '';
+            return W.customAlert(`找不到「${q}」的定位結果，請嘗試加上行政區或完整路名（例如：桃園市大園區領航北路四段122號）。`, 'error');
+          }
+          // 優先挑選落在桃園大致範圍（lat 24.6~25.15, lng 120.95~121.55）的結果
+          const best = list.find(item => {
+            const la = parseFloat(item.lat), lo = parseFloat(item.lon);
+            return la >= 24.6 && la <= 25.15 && lo >= 120.95 && lo <= 121.55;
+          }) || list[0];
+
+          const lat = parseFloat(best.lat);
+          const lng = parseFloat(best.lon);
+          const shortName = (best.display_name || q).split(',').slice(0, 3).join(' ').trim();
+          V.y = lat;
+          V.x = lng;
+          V.z = Math.max(V.z, 65000);
+          searchPin = { lat, lng, label: shortName || q };
+          if (drawCtx && canEdit()) {
+            pts = drawCtx.geomType === 'point' ? [[lat, lng]] : [...pts, [lat, lng]];
+            renderBar();
+          }
+          if (statusEl) statusEl.textContent = `已定位：${shortName}`;
+          dirty = 1;
+        } catch (err) {
+          if (statusEl) statusEl.textContent = '';
+          W.customAlert('地址定位查詢失敗：' + (err.message || '網路異常'), 'error');
+        }
+      }
 
       function style(id) {
         if (S[id]) return S[id];
@@ -646,8 +935,18 @@ window.initEvalMap = function(ctx) {
         if (!b) return;
         const ed = canEdit(), its = items();
         const themeOpts = Object.entries(MAP_THEMES).map(([k, v]) => `<option value="${k}" ${mapTheme === k ? 'selected' : ''}>🎨 ${v.name}</option>`).join('');
+        const tileOpts = Object.entries(TILE_SOURCES).map(([k, v]) => `<option value="${k}" ${tileMode === k ? 'selected' : ''}>🗺️ ${v.name}</option>`).join('');
+        const prevSearchVal = $('em-addr-input')?.value || '';
         let h = `<button class="em-b pointer-events-auto shadow-sm" id="em-tg"><i class="fas fa-layer-group mr-1 text-indigo-600"></i>圖層與案件</button>` +
-          `<select id="em-theme" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換地圖底圖風格">${themeOpts}</select>`;
+          `<select id="em-tile" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換線上街道底圖">${tileOpts}</select>` +
+          `<select id="em-theme" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換向量線條配色風格">${themeOpts}</select>` +
+          `<button type="button" id="em-dist-tg" class="em-b pointer-events-auto shadow-sm font-semibold ${showDistrictBorders ? 'text-indigo-700 border-indigo-300 bg-indigo-50/70' : ''}" title="顯示或隱藏 13 區參考界線與區名"><i class="fas fa-draw-polygon mr-1"></i>13區界線</button>` +
+          `<div class="pointer-events-auto inline-flex items-center bg-white border border-slate-300 rounded-lg shadow-sm overflow-hidden">` +
+            `<input id="em-addr-input" type="text" value="${esc(prevSearchVal)}" placeholder="輸入路名、路口或地址定位..." class="px-2.5 py-1 text-sm text-slate-700 outline-none w-48 sm:w-56">` +
+            `<button type="button" id="em-addr-go" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold" title="搜尋並定位到該位置"><i class="fas fa-search mr-1"></i>定位</button>` +
+            (searchPin ? `<button type="button" id="em-addr-clr" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold border-l" title="清除定位圖釘"><i class="fas fa-times"></i></button>` : '') +
+          `</div>` +
+          `<span id="em-search-status" class="pointer-events-auto text-xs font-semibold text-indigo-700 bg-white/90 px-2 py-0.5 rounded shadow-sm ${searchPin ? '' : 'hidden'}">${searchPin ? '已定位：' + esc(searchPin.label) : ''}</span>`;
         if (ed) {
           if (drawCtx) {
             const isLine = drawCtx.geomType === 'line';
@@ -668,9 +967,34 @@ window.initEvalMap = function(ctx) {
         }
         b.innerHTML = h;
         $('em-tg').onclick = () => $('em-layers').classList.toggle('hidden');
+        $('em-tile') && ($('em-tile').onchange = e => {
+          tileMode = e.target.value;
+          try { localStorage.setItem('tyDispatchTileMode', tileMode); } catch (err) {}
+          dirty = 1;
+        });
         $('em-theme') && ($('em-theme').onchange = e => {
           mapTheme = e.target.value;
           try { localStorage.setItem('tyDispatchMapTheme', mapTheme); } catch (err) {}
+          dirty = 1;
+        });
+        $('em-dist-tg') && ($('em-dist-tg').onclick = () => {
+          showDistrictBorders = !showDistrictBorders;
+          try { localStorage.setItem('tyDispatchShowDistBorders', showDistrictBorders ? '1' : '0'); } catch (err) {}
+          renderBar();
+          dirty = 1;
+        });
+        const runAddrSearch = () => searchLocationAndPin($('em-addr-input')?.value || '');
+        $('em-addr-go') && ($('em-addr-go').onclick = runAddrSearch);
+        $('em-addr-input') && ($('em-addr-input').onkeydown = e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runAddrSearch();
+          }
+        });
+        $('em-addr-clr') && ($('em-addr-clr').onclick = () => {
+          searchPin = null;
+          if ($('em-addr-input')) $('em-addr-input').value = '';
+          renderBar();
           dirty = 1;
         });
         $('em-add') && ($('em-add').onchange = e => {
@@ -1049,6 +1373,8 @@ window.initEvalMap = function(ctx) {
 
         const step = V.z > 20000 ? 0.01 : V.z > 4000 ? 0.05 : 0.1;
         const [la0, lo0] = LLp(0, ch), [la1, lo1] = LLp(cw, 0);
+        drawTileLayer(lo0, la1, lo1, la0);
+        drawTaoyuanBoundary();
         if (th.grid) {
           cx.strokeStyle = th.gridColor;
           cx.lineWidth = 1;
@@ -1171,11 +1497,44 @@ window.initEvalMap = function(ctx) {
           });
         }
 
-        if (!R.length) {
+        // 繪製地址/路名搜尋定位圖釘
+        if (searchPin && isFinite(searchPin.lat) && isFinite(searchPin.lng)) {
+          const spx = X(searchPin.lng);
+          const spy = Y(searchPin.lat);
+          cx.save();
+          cx.beginPath();
+          cx.arc(spx, spy, 14, 0, 7);
+          cx.fillStyle = 'rgba(225, 29, 72, 0.18)';
+          cx.fill();
+          cx.lineWidth = 2;
+          cx.strokeStyle = '#e11d48';
+          cx.stroke();
+
+          cx.beginPath();
+          cx.arc(spx, spy, 6, 0, 7);
+          cx.fillStyle = '#e11d48';
+          cx.fill();
+          cx.strokeStyle = '#ffffff';
+          cx.lineWidth = 2;
+          cx.stroke();
+
+          const tag = `📍 ${searchPin.label}`;
+          cx.font = 'bold 12px sans-serif';
+          const twW = cx.measureText(tag).width + 14;
+          const bx = Math.max(8, Math.min(cw - twW - 8, spx - twW / 2));
+          const by = Math.max(46, spy - 32);
+          cx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+          cx.fillRect(bx, by, twW, 22);
+          cx.fillStyle = '#ffffff';
+          cx.fillText(tag, bx + 7, by + 15);
+          cx.restore();
+        }
+
+        if (!R.length && !TILE_SOURCES[tileMode]?.url) {
           cx.fillStyle = 'rgba(100,116,139,0.75)';
           cx.font = '12px sans-serif';
           cx.textAlign = 'center';
-          cx.fillText('尚未匯入道路 GIS 底圖（仍可直接點選/繪製座標；底圖可至「匯入／匯出 → 道路 GIS」載入）', cw / 2, ch - 18);
+          cx.fillText('尚未匯入道路 GIS 底圖或啟用線上街道底圖（仍可直接輸入地址/路名定位或點選座標）', cw / 2, ch - 18);
           cx.textAlign = 'left';
         }
       }
