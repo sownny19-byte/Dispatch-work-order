@@ -144,6 +144,29 @@ window.initEvalMap = function(ctx) {
       let osmBoundsState = 'idle'; // idle | loading | ready | error
       let showDistrictBorders = localStorage.getItem('tyDispatchShowDistBorders') !== '0';
 
+      // 匯入道路底圖樣式設定（支援顯示開關、自訂顏色、透明度與線寬倍率，同步儲存於 mapStyles/_roadBaseStyle）
+      const ROAD_STYLE_DOC_ID = '_roadBaseStyle';
+      const DEFAULT_ROAD_STYLE = { visible: true, useCustomColor: false, color: '#64748b', alpha: 0.45, widthScale: 1 };
+      function getRoadStyle() {
+        const s = S[ROAD_STYLE_DOC_ID];
+        if (s) return { ...DEFAULT_ROAD_STYLE, ...s };
+        try {
+          const cached = JSON.parse(localStorage.getItem('tyDispatchRoadStyle') || 'null');
+          if (cached && typeof cached === 'object') return { ...DEFAULT_ROAD_STYLE, ...cached };
+        } catch (e) {}
+        return { ...DEFAULT_ROAD_STYLE };
+      }
+      function hexToRgba(hex, alpha) {
+        const m = String(hex || '').replace('#', '').match(/^([0-9a-f]{3}|[0-9a-f]{6})$/i);
+        if (!m) return `rgba(100, 116, 139, ${alpha})`;
+        let h = m[1];
+        if (h.length === 3) h = h.split('').map(c => c + c).join('');
+        const r = parseInt(h.slice(0, 2), 16);
+        const g = parseInt(h.slice(2, 4), 16);
+        const b = parseInt(h.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${Math.max(0.05, Math.min(1, alpha)).toFixed(2)})`;
+      }
+
       // Douglas-Peucker 折線簡化（保留 OSM 精準線型同時縮小快取體積）
       function simplifyLine(ptsArr, tol) {
         if (!ptsArr || ptsArr.length <= 2) return ptsArr || [];
@@ -1079,11 +1102,13 @@ out geom;`;
         const b = $('em-bar');
         if (!b) return;
         const ed = canEdit(), its = items();
+        const rs = getRoadStyle();
         const tileOpts = Object.entries(TILE_SOURCES).map(([k, v]) => `<option value="${k}" ${tileMode === k ? 'selected' : ''}>🗺️ ${v.name}</option>`).join('');
         const prevSearchVal = $('em-addr-input')?.value || '';
         let h = `<button class="em-b pointer-events-auto shadow-sm" id="em-tg"><i class="fas fa-layer-group mr-1 text-indigo-600"></i>圖層與案件</button>` +
           `<select id="em-tile" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換地圖底圖">${tileOpts}</select>` +
           `<button type="button" id="em-dist-tg" class="em-b pointer-events-auto shadow-sm font-semibold ${showDistrictBorders ? 'text-indigo-700 border-indigo-300 bg-indigo-50/70' : ''}" title="顯示或隱藏 OpenStreetMap 實際 13 區界線與區名"><i class="fas fa-draw-polygon mr-1"></i>13區界線</button>` +
+          `<button type="button" id="em-road-st" class="em-b pointer-events-auto shadow-sm font-semibold ${rs.visible ? '' : 'opacity-60'}" title="調整已匯入道路底圖的顏色、透明度、粗細與顯示開關"><i class="fas fa-road mr-1" style="color:${rs.useCustomColor ? esc(rs.color) : '#475569'}"></i>道路樣式</button>` +
           `<div class="pointer-events-auto inline-flex items-center bg-white border border-slate-300 rounded-lg shadow-sm overflow-hidden">` +
             `<input id="em-addr-input" type="text" value="${esc(prevSearchVal)}" placeholder="輸入路名、路口或地址定位..." class="px-2.5 py-1 text-sm text-slate-700 outline-none w-48 sm:w-56">` +
             `<button type="button" id="em-addr-go" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold" title="搜尋並定位到該位置"><i class="fas fa-search mr-1"></i>定位</button>` +
@@ -1124,6 +1149,7 @@ out geom;`;
           renderBar();
           dirty = 1;
         });
+        $('em-road-st') && ($('em-road-st').onclick = roadStyleDlg);
         const runAddrSearch = () => searchLocationAndPin($('em-addr-input')?.value || '');
         $('em-addr-go') && ($('em-addr-go').onclick = runAddrSearch);
         $('em-addr-input') && ($('em-addr-input').onkeydown = e => {
@@ -1306,10 +1332,87 @@ out geom;`;
         };
       }
 
+      // 匯入道路底圖樣式設定視窗（自訂顏色、透明度、粗細與顯示開關）
+      function roadStyleDlg() {
+        const rs = getRoadStyle();
+        const roadPal = ['#475569', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#a855f7', '#ec4899', '#f8fafc'];
+        openM(`<h2 class="text-lg font-bold mb-1">匯入道路底圖樣式設定</h2>
+          <div class="text-xs text-slate-500 mb-3">調整已匯入 GeoJSON 道路線條的顏色、透明度與粗細（目前載入 ${R.length} 條道路）。</div>
+          <label class="flex items-center gap-2 cursor-pointer" style="display:flex;margin:6px 0 10px">
+            <input id="rs-vis" type="checkbox" ${rs.visible ? 'checked' : ''} style="width:16px;height:16px">
+            <span class="text-sm font-bold text-slate-700">在地圖上顯示已匯入的道路線</span>
+          </label>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-3">
+            <label class="flex items-center gap-2 cursor-pointer" style="display:flex;margin:0">
+              <input id="rs-cus" type="checkbox" ${rs.useCustomColor ? 'checked' : ''} style="width:16px;height:16px">
+              <span class="text-sm font-semibold text-slate-700">使用自訂道路顏色（取消勾選則自動配合亮／暗底圖）</span>
+            </label>
+            <div id="rs-color-box" class="${rs.useCustomColor ? '' : 'opacity-45 pointer-events-none'}">
+              <div class="flex items-center gap-2 mt-1">
+                <input id="rs-c" type="color" value="${esc(rs.color)}">
+                <div class="flex flex-wrap gap-1.5">${roadPal.map(c => `<button type="button" class="w-6 h-6 rounded-full border border-slate-300 shadow-sm" style="background:${c}" data-rpal="${c}" title="${c}"></button>`).join('')}</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <label style="margin-top:0">透明度：<span id="rs-a-val" class="text-indigo-600 font-bold">${Math.round(rs.alpha * 100)}%</span></label>
+                <input id="rs-a" type="range" min="10" max="100" step="5" value="${Math.round(rs.alpha * 100)}" style="padding:0">
+              </div>
+              <div>
+                <label style="margin-top:0">線條粗細：<span id="rs-w-val" class="text-indigo-600 font-bold">${rs.widthScale.toFixed(1)}x</span></label>
+                <input id="rs-w" type="range" min="0.5" max="2.5" step="0.1" value="${rs.widthScale}" style="padding:0">
+              </div>
+            </div>
+          </div>
+          <div class="flex gap-2 justify-end mt-4">
+            <button class="em-b" id="rs-reset">還原預設</button>
+            <span class="flex-1"></span>
+            <button class="em-b" id="rs-cx">取消</button>
+            <button class="em-b em-p" id="rs-ok">套用並儲存</button>
+          </div>`);
+
+        const syncBox = () => {
+          const onCus = $('rs-cus').checked;
+          $('rs-color-box').className = onCus ? '' : 'opacity-45 pointer-events-none';
+        };
+        $('rs-cus').onchange = syncBox;
+        $('rs-a').oninput = e => { $('rs-a-val').textContent = `${e.target.value}%`; };
+        $('rs-w').oninput = e => { $('rs-w-val').textContent = `${parseFloat(e.target.value).toFixed(1)}x`; };
+        $('em-mb').querySelectorAll('[data-rpal]').forEach(btn => (btn.onclick = () => {
+          $('rs-cus').checked = true;
+          syncBox();
+          $('rs-c').value = btn.dataset.rpal;
+        }));
+        $('rs-cx').onclick = closeM;
+        $('rs-reset').onclick = async () => {
+          try { localStorage.removeItem('tyDispatchRoadStyle'); } catch (e) {}
+          if (canEdit() && S[ROAD_STYLE_DOC_ID]) await del('mapStyles', ROAD_STYLE_DOC_ID);
+          else { delete S[ROAD_STYLE_DOC_ID]; refresh(); }
+          closeM();
+        };
+        $('rs-ok').onclick = async () => {
+          const next = {
+            visible: $('rs-vis').checked,
+            useCustomColor: $('rs-cus').checked,
+            color: $('rs-c').value || '#64748b',
+            alpha: Math.max(0.1, Math.min(1, (+$('rs-a').value || 45) / 100)),
+            widthScale: Math.max(0.5, Math.min(2.5, parseFloat($('rs-w').value) || 1))
+          };
+          try { localStorage.setItem('tyDispatchRoadStyle', JSON.stringify(next)); } catch (e) {}
+          if (canEdit()) {
+            await put('mapStyles', ROAD_STYLE_DOC_ID, next);
+          } else {
+            S[ROAD_STYLE_DOC_ID] = next;
+            refresh();
+          }
+          closeM();
+        };
+      }
+
       function ioDlg() {
         const ed = canEdit();
         openM(`<h2 class="text-lg font-bold mb-2">匯入／匯出</h2>${ed ? `<label>① 匯入改善成果（Excel／CSV）</label><input id="io-x" type="file" accept=".xlsx,.xls,.csv"><div class="text-xs text-slate-500 mt-1">欄位：類別（須與考評項目名稱相同）、名稱、說明、日期、派工單編號、座標（緯度,經度；線以分號分隔）。<a href="#" id="io-t" class="text-indigo-600 underline">下載範本</a></div>
-          <label>② 匯入全市道路 GIS（GeoJSON，WGS84 或 TWD97）</label><input id="io-r" type="file" accept=".json,.geojson"><div class="text-xs text-slate-500 mt-1">匯入會取代現有道路圖，建議先簡化至 10 MB 內。</div>` : ''}
+          <label>② 匯入全市道路 GIS（GeoJSON，WGS84 或 TWD97）</label><div class="flex items-center gap-2"><input id="io-r" type="file" accept=".json,.geojson"><button type="button" class="em-b whitespace-nowrap" style="color:#e11d48;border-color:#fda4af" id="io-rc" title="清空已匯入的道路線">清除道路</button></div><div class="text-xs text-slate-500 mt-1">重新匯入會自動取代現有道路圖（目前 ${R.length} 條），建議簡化至 10 MB 內。</div>` : ''}
           <label>${ed ? '③ ' : ''}匯出與界線重整</label><div class="flex flex-wrap gap-2"><button class="em-b" id="io-ex">匯出 Excel</button><button class="em-b" id="io-eg">匯出 GeoJSON</button><button class="em-b" id="io-osm">重新抓取 OSM 界線</button></div><div id="io-m" class="text-xs text-indigo-600 mt-2 whitespace-pre-wrap"></div><div class="text-right mt-4"><button class="em-b" onclick="window.__emClose()">關閉</button></div>`);
         const m = t => ($('io-m').textContent = t);
         $('io-osm').onclick = async () => {
@@ -1369,6 +1472,21 @@ out geom;`;
           }
         };
         $('io-r').onchange = e => impRoad(e.target.files[0], m);
+        $('io-rc') && ($('io-rc').onclick = () => W.customConfirm('確定要清除目前匯入的所有道路線資料嗎？', async () => {
+          m('清除道路資料⋯');
+          try {
+            if (cloud()) {
+              const old = await fbGetDocs(fbCollection(W.db, 'mapRoads'));
+              for (const d of old.docs) await fbDeleteDoc(d.ref);
+            } else {
+              R = [];
+              dirty = 1;
+            }
+            m('已清除所有已匯入道路資料');
+          } catch (err) {
+            m('清除失敗：' + (err.message || err.code));
+          }
+        }));
       }
 
       // 道路 GIS 匯入（支援 WGS84 與 TWD97 座標轉換）
@@ -1509,35 +1627,35 @@ out geom;`;
           cx.arc(x, y, s, 0, 7);
         }
       }
-
-      function draw() {
-        dirty = 0;
-        if (!cw) return;
-        const isDark = Boolean(TILE_SOURCES[tileMode]?.dark);
-        cx.fillStyle = isDark ? '#0b1120' : '#f8fafc';
-        cx.fillRect(0, 0, cw, ch);
-
-        const [la0, lo0] = LLp(0, ch), [la1, lo1] = LLp(cw, 0);
-        drawTileLayer(lo0, la1, lo1, la0);
-
-        // 匯入的向量道路線（若有匯入則以微透明細線疊加，不遮蔽底圖文字）
-        if (R.length) {
+        // 匯入的向量道路線（若有匯入則依自訂道路樣式疊加，不遮蔽底圖文字）
+        const roadSt = getRoadStyle();
+        if (R.length && roadSt.visible) {
           const sk = Math.max(1, Math.floor(1.2 / (V.z * 1e-4)));
-          const baseW = Math.min(2.6, Math.max(0.6, Math.log10(Math.max(V.z, 1000) / 1000) * 0.9));
+          const baseW = Math.min(2.6, Math.max(0.6, Math.log10(Math.max(V.z, 1000) / 1000) * 0.9)) * (roadSt.widthScale || 1);
+          const aBase = Math.max(0.1, Math.min(1, roadSt.alpha ?? 0.45));
           cx.save();
           cx.lineJoin = 'round';
           cx.lineCap = 'round';
-          const roadLayers = isDark
-            ? [
-                { lvl: 3, color: 'rgba(148, 163, 184, 0.22)', width: baseW * 0.7 },
-                { lvl: 2, color: 'rgba(148, 163, 184, 0.34)', width: baseW * 1.0 },
-                { lvl: 1, color: 'rgba(203, 213, 225, 0.45)', width: baseW * 1.35 }
-              ]
-            : [
-                { lvl: 3, color: 'rgba(100, 116, 139, 0.16)', width: baseW * 0.7 },
-                { lvl: 2, color: 'rgba(71, 85, 105, 0.24)', width: baseW * 1.0 },
-                { lvl: 1, color: 'rgba(51, 65, 85, 0.32)', width: baseW * 1.35 }
-              ];
+          let roadLayers;
+          if (roadSt.useCustomColor) {
+            roadLayers = [
+              { lvl: 3, color: hexToRgba(roadSt.color, aBase * 0.55), width: baseW * 0.7 },
+              { lvl: 2, color: hexToRgba(roadSt.color, aBase * 0.78), width: baseW * 1.0 },
+              { lvl: 1, color: hexToRgba(roadSt.color, aBase), width: baseW * 1.35 }
+            ];
+          } else {
+            roadLayers = isDark
+              ? [
+                  { lvl: 3, color: `rgba(148, 163, 184, ${(aBase * 0.5).toFixed(2)})`, width: baseW * 0.7 },
+                  { lvl: 2, color: `rgba(148, 163, 184, ${(aBase * 0.75).toFixed(2)})`, width: baseW * 1.0 },
+                  { lvl: 1, color: `rgba(203, 213, 225, ${aBase.toFixed(2)})`, width: baseW * 1.35 }
+                ]
+              : [
+                  { lvl: 3, color: `rgba(100, 116, 139, ${(aBase * 0.45).toFixed(2)})`, width: baseW * 0.7 },
+                  { lvl: 2, color: `rgba(71, 85, 105, ${(aBase * 0.72).toFixed(2)})`, width: baseW * 1.0 },
+                  { lvl: 1, color: `rgba(51, 65, 85, ${aBase.toFixed(2)})`, width: baseW * 1.35 }
+                ];
+          }
           for (const rl of roadLayers) {
             cx.strokeStyle = rl.color;
             cx.lineWidth = rl.width;
