@@ -96,26 +96,79 @@ window.initEvalMap = function(ctx) {
       let hoverLL = null;
       let searchPin = null; // { lat, lng, label }
 
-      // CARTO API Key 與精簡底圖來源（僅保留 OpenStreetMap 與深色夜間）
-      const CARTO_API_KEY = 'cb1_5k6d_1_bbf7a0b877f1224121685c6d';
+      // 底圖來源（OpenStreetMap 街道圖磚 ＋ 多種單色純淨底色風格）
       const TILE_CACHE = new Map();
       const TILE_SOURCES = {
         osmStandard: {
           name: 'OpenStreetMap',
           url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
           alpha: 0.94,
+          bg: '#f1f5f9',
           dark: false,
+          cityStroke: 'rgba(67, 56, 202, 0.88)',
+          distStroke: 'rgba(79, 70, 229, 0.55)',
+          labelBg: 'rgba(255, 255, 255, 0.85)',
+          labelText: '#312e81',
           attr: '© OpenStreetMap contributors'
         },
-        cartoDark: {
+        darkNight: {
           name: '深色夜間',
-          url: `https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key=${CARTO_API_KEY}`,
-          alpha: 0.96,
+          url: null,
+          bg: '#0b1120',
           dark: true,
-          attr: '© OpenStreetMap contributors, © CARTO'
+          cityStroke: 'rgba(56, 189, 248, 0.92)',
+          distStroke: 'rgba(147, 197, 253, 0.52)',
+          labelBg: 'rgba(15, 23, 42, 0.82)',
+          labelText: '#e0f2fe',
+          attr: '© OpenStreetMap contributors (Boundary)'
+        },
+        minimalWhite: {
+          name: '純白極簡',
+          url: null,
+          bg: '#ffffff',
+          dark: false,
+          cityStroke: 'rgba(30, 41, 59, 0.85)',
+          distStroke: 'rgba(100, 116, 139, 0.48)',
+          labelBg: 'rgba(255, 255, 255, 0.88)',
+          labelText: '#1e293b',
+          attr: '© OpenStreetMap contributors (Boundary)'
+        },
+        mujiGray: {
+          name: '淺灰無印',
+          url: null,
+          bg: '#f2f0eb',
+          dark: false,
+          cityStroke: 'rgba(87, 83, 78, 0.85)',
+          distStroke: 'rgba(120, 113, 108, 0.48)',
+          labelBg: 'rgba(250, 248, 245, 0.88)',
+          labelText: '#44403c',
+          attr: '© OpenStreetMap contributors (Boundary)'
+        },
+        blueprint: {
+          name: '工程藍圖',
+          url: null,
+          bg: '#0f2942',
+          dark: true,
+          cityStroke: 'rgba(125, 211, 252, 0.95)',
+          distStroke: 'rgba(56, 189, 248, 0.5)',
+          labelBg: 'rgba(12, 36, 59, 0.85)',
+          labelText: '#bae6fd',
+          attr: '© OpenStreetMap contributors (Boundary)'
+        },
+        warmSand: {
+          name: '暖沙護眼',
+          url: null,
+          bg: '#f8f3e6',
+          dark: false,
+          cityStroke: 'rgba(146, 64, 14, 0.82)',
+          distStroke: 'rgba(180, 83, 9, 0.42)',
+          labelBg: 'rgba(255, 251, 235, 0.88)',
+          labelText: '#78350f',
+          attr: '© OpenStreetMap contributors (Boundary)'
         }
       };
       let tileMode = localStorage.getItem('tyDispatchTileMode') || 'osmStandard';
+      if (tileMode === 'cartoDark') tileMode = 'darkNight';
       if (!TILE_SOURCES[tileMode]) tileMode = 'osmStandard';
 
       // =========================================================================
@@ -479,14 +532,15 @@ out geom;`;
 
       // 繪製實際 OpenStreetMap 桃園市外圍縣市界線與 13 行政區界線
       function drawTaoyuanBoundary() {
-        const isDark = Boolean(TILE_SOURCES[tileMode]?.dark);
+        const srcCfg = TILE_SOURCES[tileMode] || TILE_SOURCES.osmStandard;
+        const isDark = Boolean(srcCfg.dark);
 
         if (!osmBounds) {
           if (osmBoundsState === 'loading') {
             cx.save();
             cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.9)';
             cx.fillRect(cw / 2 - 125, ch - 34, 250, 22);
-            cx.fillStyle = isDark ? '#93c5fd' : '#4338ca';
+            cx.fillStyle = srcCfg.labelText || (isDark ? '#93c5fd' : '#4338ca');
             cx.font = 'bold 11px sans-serif';
             cx.textAlign = 'center';
             cx.fillText('正在載入 OpenStreetMap 實際縣市與 13 區界線⋯', cw / 2, ch - 19);
@@ -501,7 +555,7 @@ out geom;`;
 
         // 1. 13 行政區實際邊界線
         if (showDistrictBorders && Array.isArray(osmBounds.districts)) {
-          cx.strokeStyle = isDark ? 'rgba(147, 197, 253, 0.58)' : 'rgba(79, 70, 229, 0.55)';
+          cx.strokeStyle = srcCfg.distStroke || (isDark ? 'rgba(147, 197, 253, 0.58)' : 'rgba(79, 70, 229, 0.55)');
           cx.lineWidth = 1.4;
           cx.setLineDash([4, 3]);
           for (const d of osmBounds.districts) {
@@ -519,9 +573,9 @@ out geom;`;
           cx.setLineDash([]);
         }
 
-        // 2. 桃園市縣市實際邊界線（較粗實線／長虛線凸顯全市界）
+        // 2. 桃園市縣市實際邊界線（較粗長虛線凸顯全市界）
         if (Array.isArray(osmBounds.citySegs) && osmBounds.citySegs.length) {
-          cx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.92)' : 'rgba(67, 56, 202, 0.88)';
+          cx.strokeStyle = srcCfg.cityStroke || (isDark ? 'rgba(56, 189, 248, 0.92)' : 'rgba(67, 56, 202, 0.88)');
           cx.lineWidth = 2.4;
           cx.setLineDash([8, 4]);
           for (const seg of osmBounds.citySegs) {
@@ -546,9 +600,9 @@ out geom;`;
             const lx = X(d.label[1]), ly = Y(d.label[0]);
             if (lx < -60 || lx > cw + 60 || ly < -40 || ly > ch + 40) continue;
             const w = cx.measureText(d.name).width + 10;
-            cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.85)';
+            cx.fillStyle = srcCfg.labelBg || (isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.85)');
             cx.fillRect(lx - w / 2, ly - 9, w, 18);
-            cx.fillStyle = isDark ? '#e0f2fe' : '#312e81';
+            cx.fillStyle = srcCfg.labelText || (isDark ? '#e0f2fe' : '#312e81');
             cx.fillText(d.name, lx, ly + 0.5);
           }
         }
@@ -1627,6 +1681,18 @@ out geom;`;
           cx.arc(x, y, s, 0, 7);
         }
       }
+
+      function draw() {
+        dirty = 0;
+        if (!cw) return;
+        const srcCfg = TILE_SOURCES[tileMode] || TILE_SOURCES.osmStandard;
+        const isDark = Boolean(srcCfg.dark);
+        cx.fillStyle = srcCfg.bg || (isDark ? '#0b1120' : '#f1f5f9');
+        cx.fillRect(0, 0, cw, ch);
+
+        const [la0, lo0] = LLp(0, ch), [la1, lo1] = LLp(cw, 0);
+        if (srcCfg.url) drawTileLayer(lo0, la1, lo1, la0);
+
         // 匯入的向量道路線（若有匯入則依自訂道路樣式疊加，不遮蔽底圖文字）
         const roadSt = getRoadStyle();
         if (R.length && roadSt.visible) {
