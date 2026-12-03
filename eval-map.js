@@ -7,6 +7,7 @@ window.initEvalMap = function(ctx) {
        內建「改善成果地圖」模組 (與「道路考評成果」數量統計與明細全面雙向連動)
        功能：1) 導覽高亮連動  2) 道路考評成果「數量統計 / 改善成果地圖」雙分頁
              3) 各考評類別即時連動已完工派工單、自訂顏色與點/線型態、互動標註與拖曳微調
+             4) 線上街道底圖（OpenStreetMap / CARTO 深色夜間）＋ 實際 OSM 桃園市與 13 區界線
        資料集合：mapFeatures / mapStyles / mapRoads (離線時自動改用本地暫存)
        ===================================================================== */
     (() => {
@@ -94,104 +95,216 @@ window.initEvalMap = function(ctx) {
       let dirty = 1, inited = false, fitted = false, sel = null, drawCtx = null, pts = [], cw = 0, ch = 0;
       let hoverLL = null;
       let searchPin = null; // { lat, lng, label }
+
+      // CARTO API Key 與精簡底圖來源（僅保留 OpenStreetMap 與深色夜間）
+      const CARTO_API_KEY = 'cb1_5k6d_1_bbf7a0b877f1224121685c6d';
       const TILE_CACHE = new Map();
       const TILE_SOURCES = {
-        none: { name: '純向量底圖（免連網圖磚）', url: null, alpha: 1 },
-        cartoLight: { name: '街道底圖・淺色精簡', url: 'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', alpha: 0.92 },
-        osmStandard: { name: '街道底圖・OpenStreetMap', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', alpha: 0.9 },
-        cartoVoyager: { name: '街道底圖・導覽色彩', url: 'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', alpha: 0.92 },
-        cartoDark: { name: '街道底圖・深色夜間', url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', alpha: 0.92 }
-      };
-      let tileMode = localStorage.getItem('tyDispatchTileMode') || 'cartoLight';
-      if (!TILE_SOURCES[tileMode]) tileMode = 'cartoLight';
-
-      // 桃園市境內參考邊界（WGS84 [lat, lng]）用於在地圖上清楚框出桃園市範圍
-            // 桃園市 13 個行政區參考界線（WGS84 [lat, lng]）與中心標籤座標
-      const TAOYUAN_DISTRICTS = [
-        {
-          name: '大園區',
-          label: [25.064, 121.202],
-          ring: [[25.105, 121.205], [25.082, 121.145], [25.055, 121.155], [25.035, 121.205], [25.055, 121.255], [25.095, 121.242], [25.105, 121.205]]
+        osmStandard: {
+          name: 'OpenStreetMap',
+          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          alpha: 0.94,
+          dark: false,
+          attr: '© OpenStreetMap contributors'
         },
-        {
-          name: '蘆竹區',
-          label: [25.062, 121.292],
-          ring: [[25.128, 121.268], [25.112, 121.295], [25.098, 121.318], [25.082, 121.335], [25.052, 121.318], [25.042, 121.275], [25.068, 121.252], [25.095, 121.242], [25.128, 121.268]]
-        },
-        {
-          name: '龜山區',
-          label: [25.018, 121.368],
-          ring: [[25.082, 121.335], [25.076, 121.352], [25.064, 121.368], [25.052, 121.385], [25.041, 121.398], [25.032, 121.412], [25.022, 121.416], [25.008, 121.402], [24.996, 121.385], [24.986, 121.368], [24.985, 121.338], [25.018, 121.325], [25.052, 121.318], [25.082, 121.335]]
-        },
-        {
-          name: '桃園區',
-          label: [24.998, 121.305],
-          ring: [[25.042, 121.275], [25.052, 121.318], [25.018, 121.325], [24.985, 121.338], [24.972, 121.305], [24.985, 121.272], [25.015, 121.265], [25.042, 121.275]]
-        },
-        {
-          name: '八德區',
-          label: [24.945, 121.295],
-          ring: [[24.985, 121.338], [24.978, 121.355], [24.962, 121.342], [24.948, 121.335], [24.922, 121.318], [24.925, 121.278], [24.955, 121.268], [24.985, 121.272], [24.972, 121.305], [24.985, 121.338]]
-        },
-        {
-          name: '中壢區',
-          label: [24.955, 121.218],
-          ring: [[25.035, 121.205], [25.055, 121.255], [25.068, 121.252], [25.042, 121.275], [25.015, 121.265], [24.985, 121.272], [24.955, 121.268], [24.932, 121.235], [24.938, 121.185], [24.975, 121.178], [25.008, 121.192], [25.035, 121.205]]
-        },
-        {
-          name: '觀音區',
-          label: [25.015, 121.105],
-          ring: [[25.082, 121.145], [25.055, 121.095], [25.025, 121.055], [24.995, 121.078], [24.992, 121.135], [25.008, 121.192], [25.035, 121.205], [25.055, 121.155], [25.082, 121.145]]
-        },
-        {
-          name: '新屋區',
-          label: [24.965, 121.055],
-          ring: [[25.025, 121.055], [24.985, 121.015], [24.945, 120.985], [24.935, 121.008], [24.925, 121.032], [24.935, 121.095], [24.975, 121.115], [24.992, 121.135], [24.995, 121.078], [25.025, 121.055]]
-        },
-        {
-          name: '平鎮區',
-          label: [24.918, 121.215],
-          ring: [[24.938, 121.185], [24.932, 121.235], [24.925, 121.278], [24.895, 121.258], [24.888, 121.202], [24.908, 121.182], [24.938, 121.185]]
-        },
-        {
-          name: '楊梅區',
-          label: [24.898, 121.135],
-          ring: [[24.992, 121.135], [24.975, 121.115], [24.935, 121.095], [24.925, 121.032], [24.902, 121.078], [24.882, 121.125], [24.865, 121.145], [24.875, 121.185], [24.908, 121.182], [24.888, 121.202], [24.938, 121.185], [24.975, 121.178], [25.008, 121.192], [24.992, 121.135]]
-        },
-        {
-          name: '龍潭區',
-          label: [24.855, 121.215],
-          ring: [[24.888, 121.202], [24.895, 121.258], [24.865, 121.272], [24.828, 121.252], [24.822, 121.228], [24.835, 121.182], [24.875, 121.185], [24.888, 121.202]]
-        },
-        {
-          name: '大溪區',
-          label: [24.868, 121.312],
-          ring: [[24.948, 121.335], [24.922, 121.318], [24.895, 121.258], [24.865, 121.272], [24.828, 121.252], [24.812, 121.282], [24.825, 121.345], [24.882, 121.358], [24.925, 121.338], [24.948, 121.335]]
-        },
-        {
-          name: '復興區',
-          label: [24.755, 121.385],
-          ring: [[24.882, 121.358], [24.865, 121.375], [24.845, 121.395], [24.825, 121.418], [24.805, 121.445], [24.785, 121.475], [24.762, 121.495], [24.735, 121.505], [24.705, 121.495], [24.675, 121.475], [24.652, 121.445], [24.642, 121.405], [24.655, 121.365], [24.678, 121.335], [24.705, 121.315], [24.735, 121.298], [24.765, 121.282], [24.792, 121.265], [24.812, 121.282], [24.825, 121.345], [24.882, 121.358]]
+        cartoDark: {
+          name: '深色夜間',
+          url: `https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?key=${CARTO_API_KEY}`,
+          alpha: 0.96,
+          dark: true,
+          attr: '© OpenStreetMap contributors, © CARTO'
         }
-      ];
+      };
+      let tileMode = localStorage.getItem('tyDispatchTileMode') || 'osmStandard';
+      if (!TILE_SOURCES[tileMode]) tileMode = 'osmStandard';
+
+      // =========================================================================
+      // 桃園市與 13 個行政區「實際 OpenStreetMap 邊界線」自動抓取與本地快取
+      // =========================================================================
+      const OSM_BOUNDS_CACHE_KEY = 'tyDispatchOsmBoundsV2';
+      const OSM_BOUNDS_TTL_MS = 30 * 24 * 3600 * 1000; // 快取 30 天
+      const TAOYUAN_13_NAMES = ['桃園區', '中壢區', '大溪區', '楊梅區', '蘆竹區', '大園區', '龜山區', '八德區', '龍潭區', '平鎮區', '新屋區', '觀音區', '復興區'];
+      const DISTRICT_LABEL_CENTERS = {
+        '桃園區': [24.9936, 121.3010],
+        '中壢區': [24.9650, 121.2150],
+        '平鎮區': [24.9180, 121.2120],
+        '八德區': [24.9480, 121.2880],
+        '楊梅區': [24.9080, 121.1450],
+        '蘆竹區': [25.0550, 121.2850],
+        '大園區': [25.0640, 121.2020],
+        '龜山區': [25.0150, 121.3650],
+        '龍潭區': [24.8640, 121.2120],
+        '大溪區': [24.8800, 121.2980],
+        '觀音區': [25.0250, 121.1080],
+        '新屋區': [24.9720, 121.0880],
+        '復興區': [24.7650, 121.3750]
+      };
+      // osmBounds 結構：{ citySegs: [[[lat,lng],...]], districts: [{ name, label:[lat,lng], segs: [[[lat,lng],...]] }] }
+      let osmBounds = null;
+      let osmBoundsState = 'idle'; // idle | loading | ready | error
       let showDistrictBorders = localStorage.getItem('tyDispatchShowDistBorders') !== '0';
 
-      const TAOYUAN_BOUNDARY = [
-        [24.945, 120.985], [24.985, 121.015], [25.025, 121.055], [25.055, 121.095],
-        [25.082, 121.145], [25.105, 121.205], [25.128, 121.268], [25.112, 121.295],
-        [25.098, 121.318], [25.088, 121.335], [25.076, 121.352], [25.064, 121.368],
-        [25.052, 121.385], [25.041, 121.398], [25.032, 121.412], [25.022, 121.416],
-        [25.008, 121.402], [24.996, 121.385], [24.986, 121.368], [24.978, 121.355],
-        [24.962, 121.342], [24.948, 121.335], [24.925, 121.338], [24.902, 121.345],
-        [24.882, 121.358], [24.865, 121.375], [24.845, 121.395], [24.825, 121.418],
-        [24.805, 121.445], [24.785, 121.475], [24.762, 121.495], [24.735, 121.505],
-        [24.705, 121.495], [24.675, 121.475], [24.652, 121.445], [24.642, 121.405],
-        [24.655, 121.365], [24.678, 121.335], [24.705, 121.315], [24.735, 121.298],
-        [24.765, 121.282], [24.792, 121.265], [24.812, 121.248], [24.822, 121.228],
-        [24.828, 121.205], [24.835, 121.182], [24.848, 121.162], [24.865, 121.145],
-        [24.882, 121.125], [24.892, 121.102], [24.902, 121.078], [24.915, 121.055],
-        [24.925, 121.032], [24.935, 121.008], [24.945, 120.985]
-      ];
+      // Douglas-Peucker 折線簡化（保留 OSM 精準線型同時縮小快取體積）
+      function simplifyLine(ptsArr, tol) {
+        if (!ptsArr || ptsArr.length <= 2) return ptsArr || [];
+        const sqTol = tol * tol;
+        const getSqSegDist = (p, a, b) => {
+          let x = a[0], y = a[1], dx = b[0] - x, dy = b[1] - y;
+          if (dx !== 0 || dy !== 0) {
+            const t = ((p[0] - x) * dx + (p[1] - y) * dy) / (dx * dx + dy * dy);
+            if (t > 1) { x = b[0]; y = b[1]; }
+            else if (t > 0) { x += dx * t; y += dy * t; }
+          }
+          dx = p[0] - x; dy = p[1] - y;
+          return dx * dx + dy * dy;
+        };
+        const keep = new Uint8Array(ptsArr.length);
+        keep[0] = 1;
+        keep[ptsArr.length - 1] = 1;
+        const stack = [[0, ptsArr.length - 1]];
+        while (stack.length) {
+          const [first, last] = stack.pop();
+          let maxSq = 0, idx = 0;
+          for (let i = first + 1; i < last; i++) {
+            const sq = getSqSegDist(ptsArr[i], ptsArr[first], ptsArr[last]);
+            if (sq > maxSq) { maxSq = sq; idx = i; }
+          }
+          if (maxSq > sqTol) {
+            keep[idx] = 1;
+            stack.push([first, idx], [idx, last]);
+          }
+        }
+        const out = [];
+        for (let i = 0; i < ptsArr.length; i++) {
+          if (keep[i]) out.push([+ptsArr[i][0].toFixed(5), +ptsArr[i][1].toFixed(5)]);
+        }
+        return out;
+      }
+
+      // 將相鄰的 OSM way 串接成連續折線，讓虛線與轉角更平滑
+      function stitchSegments(rawSegs) {
+        const pool = rawSegs.filter(s => s && s.length >= 2).map(s => s.map(p => [p[0], p[1]]));
+        const result = [];
+        const samePt = (a, b) => Math.abs(a[0] - b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5;
+        while (pool.length) {
+          let chain = pool.shift();
+          let merged = true;
+          while (merged) {
+            merged = false;
+            for (let i = 0; i < pool.length; i++) {
+              const s = pool[i];
+              const cHead = chain[0], cTail = chain[chain.length - 1];
+              const sHead = s[0], sTail = s[s.length - 1];
+              if (samePt(cTail, sHead)) {
+                chain.push(...s.slice(1));
+                pool.splice(i, 1); merged = true; break;
+              } else if (samePt(cTail, sTail)) {
+                chain.push(...s.slice(0, -1).reverse());
+                pool.splice(i, 1); merged = true; break;
+              } else if (samePt(cHead, sTail)) {
+                chain = [...s.slice(0, -1), ...chain];
+                pool.splice(i, 1); merged = true; break;
+              } else if (samePt(cHead, sHead)) {
+                chain = [...s.slice(1).reverse(), ...chain];
+                pool.splice(i, 1); merged = true; break;
+              }
+            }
+          }
+          result.push(simplifyLine(chain, 0.00012));
+        }
+        return result;
+      }
+
+      // 從本地快取或 Overpass API 載入實際 OpenStreetMap 縣市與 13 區界線
+      async function loadOsmBoundaries(forceRefresh = false) {
+        if (osmBoundsState === 'loading') return;
+        if (!forceRefresh) {
+          try {
+            const cached = JSON.parse(localStorage.getItem(OSM_BOUNDS_CACHE_KEY) || 'null');
+            if (cached && cached.citySegs && Array.isArray(cached.districts) && cached.districts.length >= 10 && (Date.now() - (cached.ts || 0) < OSM_BOUNDS_TTL_MS)) {
+              osmBounds = cached;
+              osmBoundsState = 'ready';
+              dirty = 1;
+              return;
+            }
+          } catch (e) {}
+        }
+
+        osmBoundsState = 'loading';
+        dirty = 1;
+        const query = `[out:json][timeout:25];
+(
+  relation["boundary"="administrative"]["admin_level"="4"]["name"="桃園市"];
+  relation["boundary"="administrative"]["admin_level"~"^(6|7|8)$"]["name"~"^(${TAOYUAN_13_NAMES.join('|')})$"](24.55,120.95,25.15,121.55);
+);
+out geom;`;
+        const endpoints = [
+          'https://overpass-api.de/api/interpreter',
+          'https://overpass.kumi.systems/api/interpreter'
+        ];
+
+        let json = null;
+        for (const ep of endpoints) {
+          try {
+            const res = await fetch(ep, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+              body: 'data=' + encodeURIComponent(query)
+            });
+            if (res.ok) {
+              json = await res.json();
+              if (json && Array.isArray(json.elements) && json.elements.length > 0) break;
+            }
+          } catch (e) {}
+        }
+
+        if (!json || !Array.isArray(json.elements) || !json.elements.length) {
+          osmBoundsState = 'error';
+          dirty = 1;
+          return;
+        }
+
+        let citySegs = [];
+        const distMapByName = new Map();
+
+        for (const el of json.elements) {
+          if (el.type !== 'relation' || !el.tags || !Array.isArray(el.members)) continue;
+          const name = String(el.tags.name || '').trim();
+          const rawWays = [];
+          let labelPt = null;
+          for (const m of el.members) {
+            if (m.type === 'way' && m.role !== 'inner' && Array.isArray(m.geometry) && m.geometry.length >= 2) {
+              rawWays.push(m.geometry.map(g => [g.lat, g.lon]));
+            } else if (m.type === 'node' && (m.role === 'label' || m.role === 'admin_centre') && isFinite(m.lat) && isFinite(m.lon)) {
+              labelPt = [m.lat, m.lon];
+            }
+          }
+          if (!rawWays.length) continue;
+          const stitched = stitchSegments(rawWays);
+          if (name === '桃園市' && String(el.tags.admin_level) === '4') {
+            citySegs = stitched;
+          } else if (TAOYUAN_13_NAMES.includes(name) && !distMapByName.has(name)) {
+            distMapByName.set(name, {
+              name,
+              label: DISTRICT_LABEL_CENTERS[name] || labelPt || stitched[0][0],
+              segs: stitched
+            });
+          }
+        }
+
+        const districts = TAOYUAN_13_NAMES.map(n => distMapByName.get(n)).filter(Boolean);
+        if (citySegs.length || districts.length) {
+          osmBounds = { citySegs, districts, ts: Date.now() };
+          osmBoundsState = 'ready';
+          try {
+            localStorage.setItem(OSM_BOUNDS_CACHE_KEY, JSON.stringify(osmBounds));
+          } catch (e) {}
+        } else {
+          osmBoundsState = 'error';
+        }
+        dirty = 1;
+      }
+
       const MAP_THEMES = {
         minimalWhite: {
           name: '純白極簡風',
@@ -266,7 +379,7 @@ window.initEvalMap = function(ctx) {
       const items = () => W.evalItems || [];
       const isLayerOn = id => on[id] !== false;
 
-            // Web Mercator 瓦片換算與非同步載入（支援線上街道圖磚底圖）
+      // Web Mercator 瓦片換算與非同步載入（支援 OpenStreetMap 與 CARTO 深色夜間）
       function latLngToTileXY(lat, lng, z) {
         const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
         const rad = clampedLat * Math.PI / 180;
@@ -283,7 +396,6 @@ window.initEvalMap = function(ctx) {
         return { lat, lng };
       }
       function getZoomLevelFromScale() {
-        // 約略對應 256px 瓦片比例尺（K * V.z 約為每度經度像素數）
         const degPx = Math.max(100, K * V.z);
         const zRaw = Math.log2(degPx * 256 / 360);
         return Math.max(8, Math.min(18, Math.round(zRaw)));
@@ -325,7 +437,7 @@ window.initEvalMap = function(ctx) {
         if ((xEnd - xStart + 1) * (yEnd - yStart + 1) > 120) return;
 
         cx.save();
-        cx.globalAlpha = cfg.alpha ?? 0.92;
+        cx.globalAlpha = cfg.alpha ?? 0.94;
         for (let tx = xStart; tx <= xEnd; tx++) {
           for (let ty = yStart; ty <= yEnd; ty++) {
             const img = getTileImage(tileMode, z, tx, ty);
@@ -342,55 +454,83 @@ window.initEvalMap = function(ctx) {
         cx.restore();
       }
 
+      // 繪製實際 OpenStreetMap 桃園市外圍縣市界線與 13 行政區界線
       function drawTaoyuanBoundary() {
-        if (TAOYUAN_BOUNDARY.length) {
-          cx.save();
-          cx.beginPath();
-          TAOYUAN_BOUNDARY.forEach(([lat, lng], idx) => {
-            const px = X(lng), py = Y(lat);
-            idx === 0 ? cx.moveTo(px, py) : cx.lineTo(px, py);
-          });
-          cx.closePath();
-          cx.strokeStyle = tileMode === 'none' ? 'rgba(79, 70, 229, 0.5)' : 'rgba(79, 70, 229, 0.72)';
-          cx.lineWidth = 2;
-          cx.setLineDash([6, 4]);
-          cx.stroke();
-          cx.restore();
+        const isDark = Boolean(TILE_SOURCES[tileMode]?.dark);
+
+        if (!osmBounds) {
+          if (osmBoundsState === 'loading') {
+            cx.save();
+            cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.9)';
+            cx.fillRect(cw / 2 - 125, ch - 34, 250, 22);
+            cx.fillStyle = isDark ? '#93c5fd' : '#4338ca';
+            cx.font = 'bold 11px sans-serif';
+            cx.textAlign = 'center';
+            cx.fillText('正在載入 OpenStreetMap 實際縣市與 13 區界線⋯', cw / 2, ch - 19);
+            cx.restore();
+          }
+          return;
         }
 
-        if (showDistrictBorders && Array.isArray(TAOYUAN_DISTRICTS)) {
-          cx.save();
-          const isDark = (tileMode === 'cartoDark' || mapTheme === 'darkWarRoom' || mapTheme === 'blueprint');
-          cx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(99, 102, 241, 0.35)';
-          cx.lineWidth = 1.2;
-          cx.setLineDash([3, 3]);
-          for (const d of TAOYUAN_DISTRICTS) {
-            if (!d.ring || d.ring.length < 2) continue;
+        cx.save();
+        cx.lineJoin = 'round';
+        cx.lineCap = 'round';
+
+        // 1. 13 行政區實際邊界線
+        if (showDistrictBorders && Array.isArray(osmBounds.districts)) {
+          cx.strokeStyle = isDark ? 'rgba(147, 197, 253, 0.58)' : 'rgba(79, 70, 229, 0.55)';
+          cx.lineWidth = 1.4;
+          cx.setLineDash([4, 3]);
+          for (const d of osmBounds.districts) {
+            if (!Array.isArray(d.segs)) continue;
+            for (const seg of d.segs) {
+              if (seg.length < 2) continue;
+              cx.beginPath();
+              seg.forEach(([lat, lng], idx) => {
+                const px = X(lng), py = Y(lat);
+                idx === 0 ? cx.moveTo(px, py) : cx.lineTo(px, py);
+              });
+              cx.stroke();
+            }
+          }
+          cx.setLineDash([]);
+        }
+
+        // 2. 桃園市縣市實際邊界線（較粗實線／長虛線凸顯全市界）
+        if (Array.isArray(osmBounds.citySegs) && osmBounds.citySegs.length) {
+          cx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.92)' : 'rgba(67, 56, 202, 0.88)';
+          cx.lineWidth = 2.4;
+          cx.setLineDash([8, 4]);
+          for (const seg of osmBounds.citySegs) {
+            if (seg.length < 2) continue;
             cx.beginPath();
-            d.ring.forEach(([lat, lng], idx) => {
+            seg.forEach(([lat, lng], idx) => {
               const px = X(lng), py = Y(lat);
               idx === 0 ? cx.moveTo(px, py) : cx.lineTo(px, py);
             });
             cx.stroke();
           }
           cx.setLineDash([]);
-          if (V.z >= 900) {
-            cx.font = 'bold 12px sans-serif';
-            cx.textAlign = 'center';
-            cx.textBaseline = 'middle';
-            for (const d of TAOYUAN_DISTRICTS) {
-              if (!d.label) continue;
-              const lx = X(d.label[1]), ly = Y(d.label[0]);
-              if (lx < -60 || lx > cw + 60 || ly < -40 || ly > ch + 40) continue;
-              const w = cx.measureText(d.name).width + 10;
-              cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.82)';
-              cx.fillRect(lx - w / 2, ly - 9, w, 18);
-              cx.fillStyle = isDark ? '#e2e8f0' : '#312e81';
-              cx.fillText(d.name, lx, ly + 0.5);
-            }
-          }
-          cx.restore();
         }
+
+        // 3. 13 行政區名稱標籤
+        if (showDistrictBorders && Array.isArray(osmBounds.districts) && V.z >= 900) {
+          cx.font = 'bold 12px sans-serif';
+          cx.textAlign = 'center';
+          cx.textBaseline = 'middle';
+          for (const d of osmBounds.districts) {
+            if (!d.label) continue;
+            const lx = X(d.label[1]), ly = Y(d.label[0]);
+            if (lx < -60 || lx > cw + 60 || ly < -40 || ly > ch + 40) continue;
+            const w = cx.measureText(d.name).width + 10;
+            cx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.85)';
+            cx.fillRect(lx - w / 2, ly - 9, w, 18);
+            cx.fillStyle = isDark ? '#e0f2fe' : '#312e81';
+            cx.fillText(d.name, lx, ly + 0.5);
+          }
+        }
+
+        cx.restore();
       }
 
       // 路名／地址搜尋定位（支援 "緯度,經度" 直接定位，或透過 Nominatim 查詢桃園路名/地址）
@@ -417,10 +557,13 @@ window.initEvalMap = function(ctx) {
           }
         }
 
-        // 2. 先比對已匯入道路線段名稱（若有符合且範圍較集中，可先做快速提示或直接走地址查詢）
+        // 2. 透過 Nominatim 查詢桃園路名或地址
         const queryWithCity = /桃園|市|區|路|街|段|巷|弄|號/.test(q) ? (q.includes('桃園') ? q : `桃園市 ${q}`) : `桃園市 ${q}`;
         const statusEl = $('em-search-status');
-        if (statusEl) statusEl.textContent = '搜尋中⋯';
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.textContent = '搜尋中⋯';
+        }
 
         try {
           const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=tw&accept-language=zh-TW&q=${encodeURIComponent(queryWithCity)}`;
@@ -428,7 +571,7 @@ window.initEvalMap = function(ctx) {
           if (!res.ok) throw new Error('查詢服務暫時無法連線');
           const list = await res.json();
           if (!Array.isArray(list) || list.length === 0) {
-            if (statusEl) statusEl.textContent = '';
+            if (statusEl) { statusEl.textContent = ''; statusEl.classList.add('hidden'); }
             return W.customAlert(`找不到「${q}」的定位結果，請嘗試加上行政區或完整路名（例如：桃園市大園區領航北路四段122號）。`, 'error');
           }
           // 優先挑選落在桃園大致範圍（lat 24.6~25.15, lng 120.95~121.55）的結果
@@ -446,12 +589,11 @@ window.initEvalMap = function(ctx) {
           searchPin = { lat, lng, label: shortName || q };
           if (drawCtx && canEdit()) {
             pts = drawCtx.geomType === 'point' ? [[lat, lng]] : [...pts, [lat, lng]];
-            renderBar();
           }
-          if (statusEl) statusEl.textContent = `已定位：${shortName}`;
+          renderBar();
           dirty = 1;
         } catch (err) {
-          if (statusEl) statusEl.textContent = '';
+          if (statusEl) { statusEl.textContent = ''; statusEl.classList.add('hidden'); }
           W.customAlert('地址定位查詢失敗：' + (err.message || '網路異常'), 'error');
         }
       }
@@ -542,6 +684,7 @@ window.initEvalMap = function(ctx) {
           <div id="em-layers" class="absolute top-14 right-3 w-72 max-w-[calc(100%-1.5rem)] max-h-[72%] overflow-auto bg-white/95 border border-slate-200 rounded-xl shadow-lg p-3 text-sm z-10"></div>
           <div id="em-info" class="hidden absolute bottom-10 left-3 w-80 max-w-[calc(100%-1.5rem)] bg-white/95 border border-slate-200 rounded-xl shadow-lg p-3 text-sm z-10"></div>
           <div id="em-coord" class="absolute bottom-2 left-3 bg-white/90 border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-500 shadow-sm pointer-events-none z-10">座標：移至地圖顯示</div>
+          <div id="em-attr" class="absolute bottom-2 right-14 bg-white/85 border border-slate-200 rounded px-2 py-0.5 text-[10px] text-slate-500 pointer-events-none z-10">${esc(TILE_SOURCES[tileMode]?.attr || '© OpenStreetMap contributors')}</div>
           <div class="absolute bottom-3 right-3 flex flex-col bg-white/95 border border-slate-200 rounded-xl shadow overflow-hidden z-10"><button id="em-zi" class="w-9 h-9 text-lg hover:bg-slate-100" title="放大">＋</button><button id="em-zo" class="w-9 h-9 text-lg hover:bg-slate-100 border-t" title="縮小">－</button><button id="em-zf" class="w-9 h-9 text-xs hover:bg-slate-100 border-t" title="縮放至桃園全市">全市</button></div>`;
         sec.appendChild(wrap);
         cv = $('emc');
@@ -577,6 +720,7 @@ window.initEvalMap = function(ctx) {
         });
         if (isMap) {
           init();
+          loadOsmBoundaries(false);
           resize();
           renderBar();
           renderLayers();
@@ -601,6 +745,7 @@ window.initEvalMap = function(ctx) {
       function init() {
         if (inited) return;
         inited = true;
+        loadOsmBoundaries(false);
         sub('mapFeatures', a => {
           F = a;
           F.forEach(f => (f._g = null));
@@ -934,13 +1079,11 @@ window.initEvalMap = function(ctx) {
         const b = $('em-bar');
         if (!b) return;
         const ed = canEdit(), its = items();
-        const themeOpts = Object.entries(MAP_THEMES).map(([k, v]) => `<option value="${k}" ${mapTheme === k ? 'selected' : ''}>🎨 ${v.name}</option>`).join('');
         const tileOpts = Object.entries(TILE_SOURCES).map(([k, v]) => `<option value="${k}" ${tileMode === k ? 'selected' : ''}>🗺️ ${v.name}</option>`).join('');
         const prevSearchVal = $('em-addr-input')?.value || '';
         let h = `<button class="em-b pointer-events-auto shadow-sm" id="em-tg"><i class="fas fa-layer-group mr-1 text-indigo-600"></i>圖層與案件</button>` +
-          `<select id="em-tile" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換線上街道底圖">${tileOpts}</select>` +
-          `<select id="em-theme" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換向量線條配色風格">${themeOpts}</select>` +
-          `<button type="button" id="em-dist-tg" class="em-b pointer-events-auto shadow-sm font-semibold ${showDistrictBorders ? 'text-indigo-700 border-indigo-300 bg-indigo-50/70' : ''}" title="顯示或隱藏 13 區參考界線與區名"><i class="fas fa-draw-polygon mr-1"></i>13區界線</button>` +
+          `<select id="em-tile" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm font-semibold text-slate-700" title="切換地圖底圖">${tileOpts}</select>` +
+          `<button type="button" id="em-dist-tg" class="em-b pointer-events-auto shadow-sm font-semibold ${showDistrictBorders ? 'text-indigo-700 border-indigo-300 bg-indigo-50/70' : ''}" title="顯示或隱藏 OpenStreetMap 實際 13 區界線與區名"><i class="fas fa-draw-polygon mr-1"></i>13區界線</button>` +
           `<div class="pointer-events-auto inline-flex items-center bg-white border border-slate-300 rounded-lg shadow-sm overflow-hidden">` +
             `<input id="em-addr-input" type="text" value="${esc(prevSearchVal)}" placeholder="輸入路名、路口或地址定位..." class="px-2.5 py-1 text-sm text-slate-700 outline-none w-48 sm:w-56">` +
             `<button type="button" id="em-addr-go" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold" title="搜尋並定位到該位置"><i class="fas fa-search mr-1"></i>定位</button>` +
@@ -970,16 +1113,14 @@ window.initEvalMap = function(ctx) {
         $('em-tile') && ($('em-tile').onchange = e => {
           tileMode = e.target.value;
           try { localStorage.setItem('tyDispatchTileMode', tileMode); } catch (err) {}
-          dirty = 1;
-        });
-        $('em-theme') && ($('em-theme').onchange = e => {
-          mapTheme = e.target.value;
-          try { localStorage.setItem('tyDispatchMapTheme', mapTheme); } catch (err) {}
+          const attrEl = $('em-attr');
+          if (attrEl) attrEl.textContent = TILE_SOURCES[tileMode]?.attr || '© OpenStreetMap contributors';
           dirty = 1;
         });
         $('em-dist-tg') && ($('em-dist-tg').onclick = () => {
           showDistrictBorders = !showDistrictBorders;
           try { localStorage.setItem('tyDispatchShowDistBorders', showDistrictBorders ? '1' : '0'); } catch (err) {}
+          if (showDistrictBorders && !osmBounds) loadOsmBoundaries(false);
           renderBar();
           dirty = 1;
         });
@@ -1169,8 +1310,13 @@ window.initEvalMap = function(ctx) {
         const ed = canEdit();
         openM(`<h2 class="text-lg font-bold mb-2">匯入／匯出</h2>${ed ? `<label>① 匯入改善成果（Excel／CSV）</label><input id="io-x" type="file" accept=".xlsx,.xls,.csv"><div class="text-xs text-slate-500 mt-1">欄位：類別（須與考評項目名稱相同）、名稱、說明、日期、派工單編號、座標（緯度,經度；線以分號分隔）。<a href="#" id="io-t" class="text-indigo-600 underline">下載範本</a></div>
           <label>② 匯入全市道路 GIS（GeoJSON，WGS84 或 TWD97）</label><input id="io-r" type="file" accept=".json,.geojson"><div class="text-xs text-slate-500 mt-1">匯入會取代現有道路圖，建議先簡化至 10 MB 內。</div>` : ''}
-          <label>${ed ? '③ ' : ''}匯出</label><div class="flex gap-2"><button class="em-b" id="io-ex">匯出 Excel</button><button class="em-b" id="io-eg">匯出 GeoJSON</button></div><div id="io-m" class="text-xs text-indigo-600 mt-2 whitespace-pre-wrap"></div><div class="text-right mt-4"><button class="em-b" onclick="window.__emClose()">關閉</button></div>`);
+          <label>${ed ? '③ ' : ''}匯出與界線重整</label><div class="flex flex-wrap gap-2"><button class="em-b" id="io-ex">匯出 Excel</button><button class="em-b" id="io-eg">匯出 GeoJSON</button><button class="em-b" id="io-osm">重新抓取 OSM 界線</button></div><div id="io-m" class="text-xs text-indigo-600 mt-2 whitespace-pre-wrap"></div><div class="text-right mt-4"><button class="em-b" onclick="window.__emClose()">關閉</button></div>`);
         const m = t => ($('io-m').textContent = t);
+        $('io-osm').onclick = async () => {
+          m('正在從 OpenStreetMap 重新抓取桃園市與 13 區實際界線⋯');
+          await loadOsmBoundaries(true);
+          m(osmBoundsState === 'ready' ? `已更新實際 OSM 界線（含 ${osmBounds?.districts?.length || 0} 個行政區）` : '抓取失敗，請稍後再試');
+        };
         $('io-ex').onclick = () => {
           const nm = id => items().find(i => i.docId === id)?.name || '';
           const wb = XLSX.utils.book_new();
@@ -1315,7 +1461,7 @@ window.initEvalMap = function(ctx) {
 
       function fit() {
         fitted = true;
-        let b = [121.0, 121.5, 24.7, 25.15];
+        let b = [121.0, 121.5, 24.65, 25.13];
         if (R.length) {
           b = [1e9, -1e9, 1e9, -1e9];
           R.forEach(r => {
@@ -1367,54 +1513,50 @@ window.initEvalMap = function(ctx) {
       function draw() {
         dirty = 0;
         if (!cw) return;
-        const th = MAP_THEMES[mapTheme] || MAP_THEMES.minimalWhite;
-        cx.fillStyle = th.bg;
+        const isDark = Boolean(TILE_SOURCES[tileMode]?.dark);
+        cx.fillStyle = isDark ? '#0b1120' : '#f8fafc';
         cx.fillRect(0, 0, cw, ch);
 
-        const step = V.z > 20000 ? 0.01 : V.z > 4000 ? 0.05 : 0.1;
         const [la0, lo0] = LLp(0, ch), [la1, lo1] = LLp(cw, 0);
         drawTileLayer(lo0, la1, lo1, la0);
-        drawTaoyuanBoundary();
-        if (th.grid) {
-          cx.strokeStyle = th.gridColor;
-          cx.lineWidth = 1;
-          cx.fillStyle = th.gridText;
-          cx.font = '11px sans-serif';
-          for (let l = Math.ceil(lo0 / step) * step; l < lo1; l += step) {
-            const x = Math.round(X(l)) + 0.5;
-            cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, ch); cx.stroke();
-            cx.fillText(l.toFixed(2) + '°E', x + 2, ch - 4);
+
+        // 匯入的向量道路線（若有匯入則以微透明細線疊加，不遮蔽底圖文字）
+        if (R.length) {
+          const sk = Math.max(1, Math.floor(1.2 / (V.z * 1e-4)));
+          const baseW = Math.min(2.6, Math.max(0.6, Math.log10(Math.max(V.z, 1000) / 1000) * 0.9));
+          cx.save();
+          cx.lineJoin = 'round';
+          cx.lineCap = 'round';
+          const roadLayers = isDark
+            ? [
+                { lvl: 3, color: 'rgba(148, 163, 184, 0.22)', width: baseW * 0.7 },
+                { lvl: 2, color: 'rgba(148, 163, 184, 0.34)', width: baseW * 1.0 },
+                { lvl: 1, color: 'rgba(203, 213, 225, 0.45)', width: baseW * 1.35 }
+              ]
+            : [
+                { lvl: 3, color: 'rgba(100, 116, 139, 0.16)', width: baseW * 0.7 },
+                { lvl: 2, color: 'rgba(71, 85, 105, 0.24)', width: baseW * 1.0 },
+                { lvl: 1, color: 'rgba(51, 65, 85, 0.32)', width: baseW * 1.35 }
+              ];
+          for (const rl of roadLayers) {
+            cx.strokeStyle = rl.color;
+            cx.lineWidth = rl.width;
+            cx.beginPath();
+            for (const r of R) {
+              if ((r.l || 2) !== rl.lvl) continue;
+              if (r.b[1] < lo0 || r.b[0] > lo1 || r.b[3] < la0 || r.b[2] > la1) continue;
+              const p = r.p, n = p.length;
+              cx.moveTo(X(p[0]), Y(p[1]));
+              for (let i = 2; i < n - 2; i += 2 * sk) cx.lineTo(X(p[i]), Y(p[i + 1]));
+              cx.lineTo(X(p[n - 2]), Y(p[n - 1]));
+            }
+            cx.stroke();
           }
-          for (let l = Math.ceil(la0 / step) * step; l < la1; l += step) {
-            const y = Math.round(Y(l)) + 0.5;
-            cx.beginPath(); cx.moveTo(0, y); cx.lineTo(cw, y); cx.stroke();
-            cx.fillText(l.toFixed(2) + '°N', 2, y - 2);
-          }
+          cx.restore();
         }
 
-        const sk = Math.max(1, Math.floor(1.2 / (V.z * 1e-4)));
-        const baseW = Math.min(3.2, Math.max(0.7, Math.log10(Math.max(V.z, 1000) / 1000) * 1.05));
-        cx.lineJoin = 'round';
-        cx.lineCap = 'round';
-        const roadLayers = [
-          { lvl: 3, color: th.roadTertiary, width: baseW * 0.72 },
-          { lvl: 2, color: th.roadSecondary, width: baseW * 1.0 },
-          { lvl: 1, color: th.roadPrimary, width: baseW * 1.45 }
-        ];
-        for (const rl of roadLayers) {
-          cx.strokeStyle = rl.color;
-          cx.lineWidth = rl.width;
-          cx.beginPath();
-          for (const r of R) {
-            if ((r.l || 2) !== rl.lvl) continue;
-            if (r.b[1] < lo0 || r.b[0] > lo1 || r.b[3] < la0 || r.b[2] > la1) continue;
-            const p = r.p, n = p.length;
-            cx.moveTo(X(p[0]), Y(p[1]));
-            for (let i = 2; i < n - 2; i += 2 * sk) cx.lineTo(X(p[i]), Y(p[i + 1]));
-            cx.lineTo(X(p[n - 2]), Y(p[n - 1]));
-          }
-          cx.stroke();
-        }
+        // 繪製實際 OpenStreetMap 桃園市與 13 區界線
+        drawTaoyuanBoundary();
 
         const vis = getVisibleFeatures();
         for (const f of vis) {
@@ -1490,7 +1632,7 @@ window.initEvalMap = function(ctx) {
             cx.lineWidth = 2.5;
             cx.stroke();
             if (drawCtx.geomType === 'line') {
-              cx.fillStyle = '#0f172a';
+              cx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
               cx.font = 'bold 10px sans-serif';
               cx.fillText(String(idx + 1), px + 8, py - 6);
             }
@@ -1528,14 +1670,6 @@ window.initEvalMap = function(ctx) {
           cx.fillStyle = '#ffffff';
           cx.fillText(tag, bx + 7, by + 15);
           cx.restore();
-        }
-
-        if (!R.length && !TILE_SOURCES[tileMode]?.url) {
-          cx.fillStyle = 'rgba(100,116,139,0.75)';
-          cx.font = '12px sans-serif';
-          cx.textAlign = 'center';
-          cx.fillText('尚未匯入道路 GIS 底圖或啟用線上街道底圖（仍可直接輸入地址/路名定位或點選座標）', cw / 2, ch - 18);
-          cx.textAlign = 'left';
         }
       }
 
