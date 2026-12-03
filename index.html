@@ -639,8 +639,8 @@
   <script charset="UTF-8" src="https://sownny19-byte.github.io/Dispatch-work-order/eval-map.js?v=3"></script>
 
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
-    import { getFirestore, collection as fbCollection, addDoc as fbAddDoc, setDoc as fbSetDoc, getDocs as fbGetDocs, updateDoc as fbUpdateDoc, deleteDoc as fbDeleteDoc, doc as fbDoc, onSnapshot as fbOnSnapshot } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+    import { initializeApp } from "https://www.gstatic.com/js/11.0.1/-app.js";
+    import { getFirestore, collection as fbCollection, addDoc as fbAddDoc, setDoc as fbSetDoc, getDocs as fbGetDocs, updateDoc as fbUpdateDoc, deleteDoc as fbDeleteDoc, doc as fbDoc, onSnapshot as fbOnSnapshot } from "https://www.gstatic.com/js/11.0.1/-firestore.js";
     import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 
     console.log("%c⚠️ 系統版權宣告", "color: #e11d48; font-size: 28px; font-weight: bold; text-shadow: 1px 1px 2px #000;");
@@ -666,7 +666,7 @@
     // 未來正式部署或需連線雲端資料庫時，請直接於下方 apiKey 填入您的金鑰即可自動啟用雲端同步。
     // ============================================================================
     const firebaseConfig = {
-      apiKey: "", // <-- 需要連線雲端時，請在此填入您的 Firebase API Key
+      apiKey: "AIzaSyD1MgDq_3voZkYV9ui4KD9bc1-4TJNIE88", // <-- 需要連線雲端時，請在此填入您的 Firebase API Key
       authDomain: "dispatch-work-order.firebaseapp.com",
       projectId: "dispatch-work-order",
       storageBucket: "dispatch-work-order.firebasestorage.app"
