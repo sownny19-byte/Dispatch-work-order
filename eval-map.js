@@ -453,6 +453,52 @@ out geom;`;
         return subSegs;
       }
 
+      // TWD97 (TM2 121分帶) 轉 WGS84 經緯度座標，供匯入 TWD97 GeoJSON 道路資料時自動轉換
+      function tw(x, y) {
+        const a = 6378137.0, b = 6356752.314245, lon0 = 121 * Math.PI / 180, k0 = 0.9999, dx = 250000;
+        const e = Math.sqrt(1 - (b * b) / (a * a)), e2 = (e * e) / (1 - e * e);
+        const M = y / k0;
+        const mu = M / (a * (1 - Math.pow(e, 2) / 4 - 3 * Math.pow(e, 4) / 64 - 5 * Math.pow(e, 6) / 256));
+        const e1 = (1 - Math.sqrt(1 - e * e)) / (1 + Math.sqrt(1 - e * e));
+        const J1 = 3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32;
+        const J2 = 21 * Math.pow(e1, 2) / 16 - 55 * Math.pow(e1, 4) / 32;
+        const J3 = 151 * Math.pow(e1, 3) / 96;
+        const J4 = 1097 * Math.pow(e1, 4) / 512;
+        const fp = mu + J1 * Math.sin(2 * mu) + J2 * Math.sin(4 * mu) + J3 * Math.sin(6 * mu) + J4 * Math.sin(8 * mu);
+        const C1 = e2 * Math.pow(Math.cos(fp), 2);
+        const T1 = Math.pow(Math.tan(fp), 2);
+        const R1 = a * (1 - e * e) / Math.pow(1 - Math.pow(e * Math.sin(fp), 2), 1.5);
+        const N1 = a / Math.sqrt(1 - Math.pow(e * Math.sin(fp), 2));
+        const D = (x - dx) / (N1 * k0);
+        const Q1 = N1 * Math.tan(fp) / R1;
+        const Q2 = (D * D) / 2;
+        const Q3 = (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * e2) * Math.pow(D, 4) / 24;
+        const Q4 = (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 3 * C1 * C1 - 252 * e2) * Math.pow(D, 6) / 720;
+        const lat = (fp - Q1 * (Q2 - Q3 + Q4)) * 180 / Math.PI;
+        const Q5 = D;
+        const Q6 = (1 + 2 * T1 + C1) * Math.pow(D, 3) / 6;
+        const Q7 = (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * e2 + 24 * T1 * T1) * Math.pow(D, 5) / 120;
+        const lng = (lon0 + (Q5 - Q6 + Q7) / Math.cos(fp)) * 180 / Math.PI;
+        return [lng, lat];
+      }
+
+      // 將扁平經緯度陣列 [lng0, lat0, lng1, lat1, ...] 加入道路圖層並計算外接矩形
+      function addRoad(p, lvl = 2) {
+        if (!Array.isArray(p) || p.length < 4) return;
+        let lo0 = 1e9, lo1 = -1e9, la0 = 1e9, la1 = -1e9;
+        for (let i = 0; i < p.length - 1; i += 2) {
+          const lo = p[i], la = p[i + 1];
+          if (!isFinite(lo) || !isFinite(la)) continue;
+          if (lo < lo0) lo0 = lo;
+          if (lo > lo1) lo1 = lo;
+          if (la < la0) la0 = la;
+          if (la > la1) la1 = la;
+        }
+        if (lo0 <= lo1 && la0 <= la1) {
+          R.push({ p, l: lvl, b: [lo0, lo1, la0, la1] });
+        }
+      }
+
       const MAP_THEMES = {
         minimalWhite: {
           name: '純白極簡風',
@@ -1599,6 +1645,21 @@ out geom;`;
         };
         $('io-r').onchange = e => impRoad(e.target.files, m);
         $('io-rc') && ($('io-rc').onclick = () => W.customConfirm('確定要清除目前匯入的所有道路線資料嗎？', async () => {
+          try {
+            if (cloud()) {
+              const old = await fbGetDocs(fbCollection(W.db, 'mapRoads'));
+              for (const d of old.docs) await fbDeleteDoc(d.ref);
+            }
+            R = [];
+            dirty = 1;
+            m('已清除所有道路線資料');
+            renderBar();
+          } catch (err) {
+            m('清除失敗：' + (err.message || err.code));
+          }
+        }));
+      }
+
       async function impRoad(fileList, m) {
         const files = fileList instanceof FileList ? Array.from(fileList) : (Array.isArray(fileList) ? fileList : (fileList ? [fileList] : []));
         if (!files.length) return;
