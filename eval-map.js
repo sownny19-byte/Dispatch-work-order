@@ -174,7 +174,7 @@ window.initEvalMap = function(ctx) {
       // =========================================================================
       // 桃園市與 13 個行政區「實際 OpenStreetMap 邊界線」自動抓取與本地快取
       // =========================================================================
-      const OSM_BOUNDS_CACHE_KEY = 'tyDispatchOsmBoundsV2';
+      const OSM_BOUNDS_CACHE_KEY = 'tyDispatchOsmBoundsV3';
       const OSM_BOUNDS_TTL_MS = 30 * 24 * 3600 * 1000; // 快取 30 天
       const TAOYUAN_13_NAMES = ['桃園區', '中壢區', '大溪區', '楊梅區', '蘆竹區', '大園區', '龜山區', '八德區', '龍潭區', '平鎮區', '新屋區', '觀音區', '復興區'];
       const DISTRICT_LABEL_CENTERS = {
@@ -192,7 +192,7 @@ window.initEvalMap = function(ctx) {
         '新屋區': [24.9720, 121.0880],
         '復興區': [24.7650, 121.3750]
       };
-      // osmBounds 結構：{ citySegs: [[[lat,lng],...]], districts: [{ name, label:[lat,lng], segs: [[[lat,lng],...]] }] }
+      // osmBounds 結構：{ citySegs: [[[lat,lng],...]], cityPolys: [[[lat,lng],...]], districts: [{ name, label:[lat,lng], segs: [[[lat,lng],...]] }] }
       let osmBounds = null;
       let osmBoundsState = 'idle'; // idle | loading | ready | error
       let showDistrictBorders = localStorage.getItem('tyDispatchShowDistBorders') !== '0';
@@ -370,7 +370,9 @@ out geom;`;
 
         const districts = TAOYUAN_13_NAMES.map(n => distMapByName.get(n)).filter(Boolean);
         if (citySegs.length || districts.length) {
-          osmBounds = { citySegs, districts, ts: Date.now() };
+          // 建構閉合的桃園市多邊形環，供匯入道路時進行境內/境外空間裁切過濾
+          const cityPolys = buildClosedRings(citySegs);
+          osmBounds = { citySegs, cityPolys, districts, ts: Date.now() };
           osmBoundsState = 'ready';
           try {
             localStorage.setItem(OSM_BOUNDS_CACHE_KEY, JSON.stringify(osmBounds));
@@ -379,6 +381,76 @@ out geom;`;
           osmBoundsState = 'error';
         }
         dirty = 1;
+      }
+
+      // 將串接後的縣市邊界折線閉合成多邊形環（供點在多邊形內判斷）
+      function buildClosedRings(segs) {
+        const rings = [];
+        for (const seg of (segs || [])) {
+          if (!seg || seg.length < 4) continue;
+          const first = seg[0], last = seg[seg.length - 1];
+          const d = Math.hypot(first[0] - last[0], first[1] - last[1]);
+          if (d < 0.02) {
+            const ring = [...seg];
+            if (first[0] !== last[0] || first[1] !== last[1]) ring.push([first[0], first[1]]);
+            rings.push(ring);
+          }
+        }
+        return rings;
+      }
+
+      // 射線法判斷單一座標點 [lat, lng] 是否位於桃園市境內
+      function isPointInTaoyuan(lat, lng) {
+        // 1. 粗略外接矩形快速排除明顯外縣市（新竹、新北、宜蘭外圍）
+        if (lat < 24.58 || lat > 25.13 || lng < 120.98 || lng > 121.48) return false;
+        // 2. 若已載入實際 OSM 桃園市閉合邊界多邊形，使用精準多邊形包含判定（Even-Odd Rule）
+        const polys = osmBounds?.cityPolys?.length ? osmBounds.cityPolys : buildClosedRings(osmBounds?.citySegs);
+        if (polys && polys.length > 0) {
+          let inside = false;
+          for (const ring of polys) {
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+              const yi = ring[i][0], xi = ring[i][1];
+              const yj = ring[j][0], xj = ring[j][1];
+              const intersect = ((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / ((yj - yi) || 1e-12) + xi);
+              if (intersect) inside = !inside;
+            }
+          }
+          return inside;
+        }
+        // 3. 備援：若無網路無法抓取 OSM 邊界，使用桃園市近似行政區多邊形
+        const fallbackPoly = [
+          [25.125, 121.255], [25.095, 121.315], [25.068, 121.388], [25.025, 121.412],
+          [24.985, 121.375], [24.955, 121.345], [24.885, 121.365], [24.835, 121.435],
+          [24.755, 121.455], [24.645, 121.435], [24.588, 121.385], [24.635, 121.325],
+          [24.725, 121.285], [24.795, 121.265], [24.825, 121.185], [24.885, 121.115],
+          [24.925, 121.055], [24.938, 120.985], [24.985, 121.012], [25.045, 121.065],
+          [25.085, 121.155], [25.125, 121.255]
+        ];
+        let inside = false;
+        for (let i = 0, j = fallbackPoly.length - 1; i < fallbackPoly.length; j = i++) {
+          const yi = fallbackPoly[i][0], xi = fallbackPoly[i][1];
+          const yj = fallbackPoly[j][0], xj = fallbackPoly[j][1];
+          const intersect = ((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / ((yj - yi) || 1e-12) + xi);
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      }
+
+      // 將一條道路座標序列裁切為僅保留「桃園市境內」的連續線段（跨縣市邊界道路會自動在市界處切斷）
+      function clipCoordsToTaoyuan(latLngList) {
+        const subSegs = [];
+        let cur = [];
+        for (let i = 0; i < latLngList.length; i++) {
+          const pt = latLngList[i];
+          if (isPointInTaoyuan(pt[0], pt[1])) {
+            cur.push(pt);
+          } else {
+            if (cur.length >= 2) subSegs.push(cur);
+            cur = [];
+          }
+        }
+        if (cur.length >= 2) subSegs.push(cur);
+        return subSegs;
       }
 
       const MAP_THEMES = {
@@ -1466,7 +1538,7 @@ out geom;`;
       function ioDlg() {
         const ed = canEdit();
         openM(`<h2 class="text-lg font-bold mb-2">匯入／匯出</h2>${ed ? `<label>① 匯入改善成果（Excel／CSV）</label><input id="io-x" type="file" accept=".xlsx,.xls,.csv"><div class="text-xs text-slate-500 mt-1">欄位：類別（須與考評項目名稱相同）、名稱、說明、日期、派工單編號、座標（緯度,經度；線以分號分隔）。<a href="#" id="io-t" class="text-indigo-600 underline">下載範本</a></div>
-          <label>② 匯入全市道路 GIS（GeoJSON，WGS84 或 TWD97）</label><div class="flex items-center gap-2"><input id="io-r" type="file" accept=".json,.geojson"><button type="button" class="em-b whitespace-nowrap" style="color:#e11d48;border-color:#fda4af" id="io-rc" title="清空已匯入的道路線">清除道路</button></div><div class="text-xs text-slate-500 mt-1">重新匯入會自動取代現有道路圖（目前 ${R.length} 條），建議簡化至 10 MB 內。</div>` : ''}
+          <label>② 匯入全市道路 GIS（GeoJSON，支援一次多選合併＋自動過濾桃園市境外道路）</label><div class="flex items-center gap-2"><input id="io-r" type="file" accept=".json,.geojson" multiple><button type="button" class="em-b whitespace-nowrap" style="color:#e11d48;border-color:#fda4af" id="io-rc" title="清空已匯入的道路線">清除道路</button></div><div class="text-xs text-slate-500 mt-1">可一次選取多個 Overpass 匯出檔（如 3 個檔），系統會自動去重合併、刪除桃園市境外道路並簡化座標（目前 ${R.length} 條）。</div>` : ''}
           <label>${ed ? '③ ' : ''}匯出與界線重整</label><div class="flex flex-wrap gap-2"><button class="em-b" id="io-ex">匯出 Excel</button><button class="em-b" id="io-eg">匯出 GeoJSON</button><button class="em-b" id="io-osm">重新抓取 OSM 界線</button></div><div id="io-m" class="text-xs text-indigo-600 mt-2 whitespace-pre-wrap"></div><div class="text-right mt-4"><button class="em-b" onclick="window.__emClose()">關閉</button></div>`);
         const m = t => ($('io-m').textContent = t);
         $('io-osm').onclick = async () => {
@@ -1525,54 +1597,23 @@ out geom;`;
             m('讀取失敗：' + err.message);
           }
         };
-        $('io-r').onchange = e => impRoad(e.target.files[0], m);
+        $('io-r').onchange = e => impRoad(e.target.files, m);
         $('io-rc') && ($('io-rc').onclick = () => W.customConfirm('確定要清除目前匯入的所有道路線資料嗎？', async () => {
-          m('清除道路資料⋯');
-          try {
-            if (cloud()) {
-              const old = await fbGetDocs(fbCollection(W.db, 'mapRoads'));
-              for (const d of old.docs) await fbDeleteDoc(d.ref);
-            } else {
-              R = [];
-              dirty = 1;
-            }
-            m('已清除所有已匯入道路資料');
-          } catch (err) {
-            m('清除失敗：' + (err.message || err.code));
-          }
-        }));
-      }
-
-      // 道路 GIS 匯入（支援 WGS84 與 TWD97 座標轉換）
-      function tw(x, y) {
-        const a = 6378137, e2 = 0.00669438002290, ep = e2 / (1 - e2), M = y / 0.9998;
-        const mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
-        const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
-        const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
-        const s = Math.sin(p1), c = Math.cos(p1), N = a / Math.sqrt(1 - e2 * s * s), T = Math.tan(p1) ** 2, C = ep * c * c;
-        const Rr = a * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5), D = (x - 250000) / (N * 0.9998);
-        const la = p1 - (N * Math.tan(p1) / Rr) * (D * D / 2 - (5 + 3 * T + 10 * C - 4 * C * C - 9 * ep) * D ** 4 / 24 + (61 + 90 * T + 298 * C + 45 * T * T - 252 * ep - 3 * C * C) * D ** 6 / 720);
-        const lo = 121 * Math.PI / 180 + (D - (1 + 2 * T + C) * D ** 3 / 6 + (5 - 2 * C + 28 * T + 8 * ep - 3 * C * C + 24 * T * T) * D ** 5 / 120) / c;
-        return [lo * 180 / Math.PI, la * 180 / Math.PI];
-      }
-
-      function addRoad(f, lvl = 2) {
-        if (!f || f.length < 4) return;
-        let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
-        for (let i = 0; i < f.length; i += 2) {
-          if (f[i] < a) a = f[i];
-          if (f[i] > b) b = f[i];
-          if (f[i + 1] < c) c = f[i + 1];
-          if (f[i + 1] > d) d = f[i + 1];
-        }
-        R.push({ b: [a, b, c, d], p: f, l: lvl });
-      }
-
-      async function impRoad(f, m) {
-        if (!f) return;
-        m('處理道路資料⋯');
+      async function impRoad(fileList, m) {
+        const files = fileList instanceof FileList ? Array.from(fileList) : (Array.isArray(fileList) ? fileList : (fileList ? [fileList] : []));
+        if (!files.length) return;
+        m(`正在讀取 ${files.length} 個道路檔案並檢查桃園市邊界⋯`);
         try {
-          const j = JSON.parse(await f.text()), lines = [];
+          if (!osmBounds || (!osmBounds.cityPolys?.length && !osmBounds.citySegs?.length)) {
+            m('正在載入 OpenStreetMap 桃園市實際縣市界線以過濾境外道路⋯');
+            await loadOsmBoundaries(false);
+          }
+          const lines = [];
+          const seenWayIds = new Set();
+          let rawCount = 0;
+          let dupCount = 0;
+          let outsideCount = 0;
+
           const getLvl = props => {
             const hw = String(props?.highway || '').toLowerCase();
             if (hw.includes('motorway') || hw.includes('trunk') || hw.includes('primary')) return 1;
@@ -1580,14 +1621,30 @@ out geom;`;
             return 3;
           };
           const add = (cs, lvl) => {
-            if (!cs.length) return;
-            const t = cs[0][0] > 1000, fl = [];
+            if (!Array.isArray(cs) || cs.length < 2) return;
+            rawCount++;
+            const isTwd97 = cs[0][0] > 1000;
+            const latLngs = [];
             for (const p of cs) {
-              let x = p[0], y = p[1];
-              if (t) [x, y] = tw(x, y);
-              fl.push(+x.toFixed(5), +y.toFixed(5));
+              let lng = p[0], lat = p[1];
+              if (isTwd97) [lng, lat] = tw(lng, lat);
+              if (isFinite(lat) && isFinite(lng)) latLngs.push([lat, lng]);
             }
-            lines.push({ p: fl, l: lvl });
+            // 僅保留桃園市境內的道路區段，自動刪除桃園市境外道路
+            const insideSegs = clipCoordsToTaoyuan(latLngs);
+            if (!insideSegs.length) {
+              outsideCount++;
+              return;
+            }
+            for (const seg of insideSegs) {
+              const simplified = simplifyLine(seg, 0.00005);
+              if (simplified.length < 2) continue;
+              const fl = [];
+              for (const [lat, lng] of simplified) {
+                fl.push(+lng.toFixed(5), +lat.toFixed(5));
+              }
+              lines.push({ p: fl, l: lvl });
+            }
           };
           const geo = (g, lvl) => {
             if (!g) return;
@@ -1595,14 +1652,34 @@ out geom;`;
             else if (g.type === 'MultiLineString') g.coordinates.forEach(c => add(c, lvl));
             else if (g.type === 'GeometryCollection') g.geometries.forEach(subG => geo(subG, lvl));
           };
-          (j.features || [j]).forEach(x => geo(x.geometry || x, getLvl(x.properties)));
-          if (!lines.length) return m('找不到線型資料');
+
+          for (let idx = 0; idx < files.length; idx++) {
+            m(`正在解析第 ${idx + 1}/${files.length} 份檔案（${files[idx].name}）⋯`);
+            const j = JSON.parse(await files[idx].text());
+            const feats = j.features || [j];
+            for (const x of feats) {
+              const wayId = x.id || x.properties?.['@id'] || x.properties?.id;
+              if (wayId) {
+                if (seenWayIds.has(wayId)) {
+                  dupCount++;
+                  continue;
+                }
+                seenWayIds.add(wayId);
+              }
+              geo(x.geometry || x, getLvl(x.properties));
+            }
+          }
+
+          if (!lines.length) return m('過濾後在桃園市境內找不到有效的線型道路資料');
+          const summaryMsg = `共合併 ${files.length} 份檔案（原始 ${rawCount} 條${dupCount ? `，排除重複 ${dupCount} 條` : ''}，已刪除桃園市境外 ${outsideCount} 條），保留境內 ${lines.length} 條道路`;
+
           if (!cloud()) {
             R = [];
             lines.forEach(item => addRoad(item.p, item.l));
             fit();
-            return m(`已載入 ${lines.length} 條道路（離線模式，僅此頁面暫存）`);
+            return m(`${summaryMsg}（離線模式，僅此頁面暫存）`);
           }
+          m(`${summaryMsg}，正在寫入雲端資料庫⋯`);
           const old = await fbGetDocs(fbCollection(W.db, 'mapRoads'));
           for (const d of old.docs) await fbDeleteDoc(d.ref);
           let buf = [], len = 0, k = 0;
@@ -1620,7 +1697,7 @@ out geom;`;
             len += z;
           }
           await flush();
-          m(`已匯入 ${lines.length} 條道路，分 ${k} 份儲存`);
+          m(`${summaryMsg}，已分 ${k} 份儲存至雲端！`);
         } catch (e) {
           m('匯入失敗：' + (e.message || e.code));
         }
