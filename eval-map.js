@@ -30,43 +30,82 @@ window.initEvalMap = function(ctx) {
         return r;
       };
 
-      // 資料層：雲端 Firestore / 離線 localStorage
+      // 資料層：雲端 Firestore（單次讀取 + 本地快取節流，避免 onSnapshot 重複消耗每日 5 萬次免費讀取） / 離線 localStorage
       const cloud = () => Boolean(isCloudEnabled && W.db);
-      const LS = { mapFeatures: [], mapStyles: [], mapRoads: [] };
+      const LS = { mapFeatures: [], mapStyles: [], mapRoads: [], mapBoundaries: [] };
       const LL = {};
+      const _colFetchedAt = {};
+      const _colInflight = {};
+      const COL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 分鐘內優先使用本地快取，可點「同步雲端」手動更新
       try {
         const d = JSON.parse(localStorage.getItem('tyDispatchMap') || '{}');
         LS.mapFeatures = d.f || [];
         LS.mapStyles = d.s || [];
+        LS.mapRoads = d.r || [];
       } catch (e) {}
       const saveLS = () => {
         try {
-          localStorage.setItem('tyDispatchMap', JSON.stringify({ f: LS.mapFeatures, s: LS.mapStyles }));
+          localStorage.setItem('tyDispatchMap', JSON.stringify({
+            f: LS.mapFeatures,
+            s: LS.mapStyles,
+            r: LS.mapRoads
+          }));
         } catch (e) {}
       };
-      function sub(col, fn) {
-        if (cloud()) {
-          return fbOnSnapshot(
-            fbCollection(W.db, col),
-            s => fn(s.docs.map(d => ({ id: d.id, ...d.data() }))),
-            e => reportCloudError(`讀取地圖資料(${col})`, e)
-          );
+      const notify = c => (LL[c] || []).forEach(f => f([...(LS[c] || [])]));
+
+      async function fetchColOnce(col, force = false) {
+        if (!cloud()) {
+          notify(col);
+          return [...(LS[col] || [])];
         }
-        (LL[col] = LL[col] || []).push(fn);
-        fn([...LS[col]]);
+        const now = Date.now();
+        if (!force && LS[col] && LS[col].length > 0 && _colFetchedAt[col] && (now - _colFetchedAt[col] < COL_CACHE_TTL_MS)) {
+          notify(col);
+          return [...LS[col]];
+        }
+        if (_colInflight[col]) return _colInflight[col];
+        _colInflight[col] = (async () => {
+          try {
+            const snap = await fbGetDocs(fbCollection(W.db, col));
+            const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            LS[col] = rows;
+            _colFetchedAt[col] = Date.now();
+            if (col !== 'mapBoundaries') saveLS();
+            notify(col);
+            return rows;
+          } catch (e) {
+            reportCloudError(`讀取地圖資料(${col})`, e);
+            notify(col);
+            return [...(LS[col] || [])];
+          } finally {
+            delete _colInflight[col];
+          }
+        })();
+        return _colInflight[col];
       }
-      const notify = c => (LL[c] || []).forEach(f => f([...LS[c]]));
+
+      function sub(col, fn) {
+        if (!LS[col]) LS[col] = [];
+        LL[col] = LL[col] || [];
+        LL[col].push(fn);
+        fn([...LS[col]]);
+        if (cloud()) {
+          fetchColOnce(col, false);
+        }
+      }
+
       async function put(col, id, o) {
         try {
           if (cloud()) {
             await fbSetDoc(fbDoc(W.db, col, id), o);
-          } else {
-            const i = LS[col].findIndex(x => x.id === id);
-            const r = { id, ...o };
-            i < 0 ? LS[col].push(r) : (LS[col][i] = r);
-            saveLS();
-            notify(col);
           }
+          if (!LS[col]) LS[col] = [];
+          const i = LS[col].findIndex(x => x.id === id);
+          const r = { id, ...o };
+          i < 0 ? LS[col].push(r) : (LS[col][i] = r);
+          if (col !== 'mapBoundaries') saveLS();
+          notify(col);
           return true;
         } catch (e) {
           W.customAlert?.('儲存失敗：' + (e.code || e.message), 'error');
@@ -77,9 +116,10 @@ window.initEvalMap = function(ctx) {
         try {
           if (cloud()) {
             await fbDeleteDoc(fbDoc(W.db, col, id));
-          } else {
+          }
+          if (LS[col]) {
             LS[col] = LS[col].filter(x => x.id !== id);
-            saveLS();
+            if (col !== 'mapBoundaries') saveLS();
             notify(col);
           }
           return true;
@@ -1300,7 +1340,7 @@ out geom;`;
               `<button class="em-b pointer-events-auto shadow-sm" id="em-dt">詳細資料</button>` +
               `<button class="em-b pointer-events-auto shadow-sm" id="em-cx">取消</button>`;
           } else {
-            h += `<select id="em-add" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm"><option value="">＋ 地圖新增位置（選擇考評類別）</option>${its.map(i => `<option value="${i.docId}">${esc(i.name)}（${style(i.docId).type === 'line' ? '線' : '點'}）</option>`).join('')}</select><button class="em-b pointer-events-auto shadow-sm" id="em-io"><i class="fas fa-file-arrow-up mr-1"></i>匯入／匯出</button>`;
+            h += `<select id="em-add" class="pointer-events-auto border border-slate-300 rounded-lg px-2.5 py-1 text-sm bg-white shadow-sm"><option value="">＋ 地圖新增位置（選擇考評類別）</option>${its.map(i => `<option value="${i.docId}">${esc(i.name)}（${style(i.docId).type === 'line' ? '線' : '點'}）</option>`).join('')}</select><button class="em-b pointer-events-auto shadow-sm" id="em-io"><i class="fas fa-file-arrow-up mr-1"></i>匯入／匯出</button>${cloud() ? `<button class="em-b pointer-events-auto shadow-sm" id="em-sync" title="手動向雲端同步最新地圖資料（節省日常讀取額度）"><i class="fas fa-cloud-arrow-down mr-1 text-sky-600"></i>同步雲端</button>` : ''}`;
           }
         } else {
           h += `<button class="em-b pointer-events-auto shadow-sm" id="em-io"><i class="fas fa-file-arrow-down mr-1"></i>匯出</button>`;
@@ -1355,6 +1395,18 @@ out geom;`;
         $('em-fin') && ($('em-fin').onclick = () => saveInteractiveDraw(false));
         $('em-dt') && ($('em-dt').onclick = () => saveInteractiveDraw(true));
         $('em-io') && ($('em-io').onclick = ioDlg);
+        $('em-sync') && ($('em-sync').onclick = async () => {
+          const btn = $('em-sync');
+          if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>同步中⋯'; }
+          await Promise.all([
+            fetchColOnce('mapFeatures', true),
+            fetchColOnce('mapStyles', true),
+            fetchColOnce('mapRoads', true),
+            fetchColOnce('mapBoundaries', true)
+          ]);
+          if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-cloud-arrow-down mr-1 text-sky-600"></i>同步雲端'; }
+          W.customAlert?.('已同步最新雲端地圖資料！', 'info');
+        });
       }
 
       function showInfo() {
